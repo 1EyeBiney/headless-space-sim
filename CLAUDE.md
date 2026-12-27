@@ -302,8 +302,14 @@ authoritative per-item DONE paragraphs are in SPEC.md. This is the map.
   favor (`decayedFavor` is pure; `touchPort` commits; `writeFavor` clamps to the
   floor; home station Meridian starts at 40 and can never fall below);
   full stop to dock (`dockMaxSpeed` 2); hail menu, station menu, modules,
-  lasers shop; gates are locked by `GATE_RULES` (3.79). Planets-as-ports, F4
-  prices, hauling, control: specced (3.11/3.19/3.12/3.20/3.23b), not built.
+  lasers shop; gates are locked by rule id in `GATE_RULES` (3.79/3.22).
+  **Q2 has a market (Round 71):** `PORTS` (prices by bias, wants, serves,
+  sells), one sale path `sellCategory`/`buyCategory`, saturation levers
+  (`satNow`/`addSat`, sale integrated over the lot), planets as ports (land at
+  Trusted, no armory), contracts with module collateral (`profile.orders`),
+  the planet grid and holding bay (`PLANETS`, `profile.planets`, `tickPlanet`
+  replays elapsed game time lazily), F4 prices, F7 holdings. Q1's two stations
+  stay flat. Control/unions (Phase 4), the shuttle line, trade goods: specced.
 - **Combat** — roster with recorded engine loops; at Rookie ships are passive
   until hit (`provoke`); enemy lasers/missiles/cannons with a facing cone
   (3.58); shield damage pool with disrepair; decoys; semi-active missiles; kill
@@ -505,8 +511,9 @@ ports/market/grid sections, all covered by `tests/suites/70_markets.js`. Parked:
 tutorials (3.17, which Brian leans toward doing before Q1). The 26-cell cube
 beyond Q1/Q2 (A.13) stays specced.
 
-**Brian has not flown anything since Round 39.** Every round from 40 to 70 is
-machine-tested only; the harness (81 tests) backs that up, but sound, pacing,
+**Brian has not flown anything since Round 39.** Every round from 40 to 71 is
+machine-tested only (`docs/BRIAN_TEST_LIST.md` is what he should try, newest
+first); the harness (117 tests) backs that up, but sound, pacing,
 and every number are unheard.
 
 Design direction already decided (SPEC.md Part A/C): the 3×3×3 cube — 26 shell
