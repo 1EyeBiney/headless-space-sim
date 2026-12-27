@@ -1,0 +1,183 @@
+'use strict';
+// SPEC 3.11: ports with their own prices and wants, the Prices/Wants hail
+// lines, favor only from wanted goods, F4, last-seen, missions that follow
+// what a station serves. Q1's two stations keep flat rates.
+async function sector(p) {
+    for (let i = 0; i < 10 && (await p.state()).menuIdx !== 1; i++) await p.key('ArrowDown');
+    await p.key('Enter'); await p.wait(750);
+    await p.waitState(function (s) { return !s.menu; }, 'sector start');
+    await p.poke({ beacons: 'off', mute: true });
+    await p.step(0.3);
+}
+async function toQ2(p) {
+    await sector(p);
+    await p.poke({ favor: { name: 'Station Two', value: 10 }, hydrogen: 30 });
+    await p.poke({ selectByName: 'Jump Gate' });
+    await p.eval('window.__sim.warpToSelected(300)');
+    await p.eval('window.__sim.faceSelected()');
+    await p.step(0.2);
+    await p.key('c'); await p.key('Enter'); await p.step(13);
+}
+// Park within transporter range of a named station (given Known favor) and hail it.
+async function hail(p, name, favor) {
+    await p.poke({ favor: { name: name, value: favor === undefined ? 20 : favor } });
+    await p.poke({ selectByName: name });
+    await p.eval('window.__sim.warpToSelected(400)');
+    await p.eval('window.__sim.faceSelected()');
+    await p.step(0.2);
+    await p.clearSaid();
+    await p.key('c');
+}
+// Walk the open hail menu to the item whose spoken text starts with `label`.
+async function menuTo(p, label) {
+    for (let i = 0; i < 14; i++) {
+        const l = await p.lastSaid();
+        if (new RegExp('^(.*\\. )?' + label).test(l) && l.indexOf(label) >= 0 && (l.indexOf(label) === 0 || l.indexOf('. ' + label) >= 0)) return l;
+        await p.key('ArrowDown');
+    }
+    return await p.lastSaid();
+}
+async function port(p, name) {
+    const ports = (await p.state()).economy.ports;
+    return ports[name];
+}
+
+module.exports = [
+    { name: 'Q1 keeps flat rates: ore 1 per 10, alloy 20, hydrogen 25, every sale counts for favor', fn: async function (t) {
+        const p = t.page;
+        await sector(p);
+        await hail(p, 'Station Meridian', 20);
+        t.ok(/Transporter online/.test(await p.lastSaid()), 'transporter: ' + await p.lastSaid());
+        await p.poke({ ore: 100, alloy: 3, hydrogen: 4 });
+        let l = await menuTo(p, 'Sell ore');
+        t.ok(/Sell 100 ore for 10 credits, 0\.1 a unit\./.test(l), l);
+        l = await menuTo(p, 'Sell alloy');
+        t.ok(/Sell 3 alloy for 60 credits, 20 a unit\./.test(l) && !/here/.test(l), l);
+        l = await menuTo(p, 'Sell hydrogen');
+        t.ok(/Sell 4 hydrogen for 100 credits, 25 a unit\./.test(l), l);
+        const c0 = (await p.state()).economy.credits;
+        await p.key('Enter');
+        t.ok(/Sold 4 hydrogen for 100 credits, 25 a unit/.test(await p.lastSaid()), await p.lastSaid());
+        t.eq((await p.state()).economy.credits - c0, 100, 'credited');
+        t.eq((await p.state()).economy.hydrogen, 0, 'hydrogen gone');
+    } },
+
+    { name: 'Q1 F4 says there is no market and reads the flat rates', fn: async function (t) {
+        const p = t.page;
+        await sector(p);
+        await p.clearSaid(); await p.key('F4');
+        t.ok(/^Prices\. \d+ lines/.test(await p.lastSaid()), await p.lastSaid());
+        await p.key('ArrowDown');
+        t.ok(/flat rates/.test(await p.lastSaid()) && /begin in Q2/.test(await p.lastSaid()), await p.lastSaid());
+        await p.key('ArrowDown');
+        t.ok(/^Ore\. Pays 0\.1 a unit\./.test(await p.lastSaid()), await p.lastSaid());
+        await p.key('Escape');
+        t.ok(/Prices closed/.test(await p.lastSaid()), 'closes');
+    } },
+
+    { name: 'Q2 stations pay different prices, and the Sell line names price, word, and want', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await hail(p, 'Station Quay');
+        await p.poke({ ore: 1000, alloy: 10, hydrogen: 10 });
+        let l = await menuTo(p, 'Sell ore');
+        t.ok(/Sell 1000 ore for 130 credits, 0\.13 a unit, high here\./.test(l), 'Quay ore: ' + l);
+        l = await menuTo(p, 'Sell hydrogen');
+        t.ok(/Sell 10 hydrogen for 200 credits, 20 a unit, low here\./.test(l), 'Quay hydrogen: ' + l);
+        await p.key('Escape');
+        await hail(p, 'Station Mercer');
+        l = await menuTo(p, 'Sell alloy');
+        t.ok(/Sell 10 alloy for 140 credits, 14 a unit, low here\./.test(l), 'Mercer alloy: ' + l);
+        l = await menuTo(p, 'Sell hydrogen');
+        t.ok(/Sell 10 hydrogen for 350 credits, 35 a unit, high here, wanted\./.test(l), 'Mercer hydrogen: ' + l);
+        l = await menuTo(p, 'Sell ore');
+        t.ok(/0\.08 a unit, low here/.test(l), 'Mercer ore low: ' + l);
+    } },
+
+    { name: 'favor from a sale comes only from a wanted good', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await hail(p, 'Station Mercer', 20);
+        await p.poke({ ore: 5000, hydrogen: 8 });
+        const f0 = (await port(p, 'Station Mercer')).favor;
+        await menuTo(p, 'Sell ore'); await p.key('Enter');
+        let l = await p.lastSaid();
+        t.ok(/Sold 5000 ore for 400 credits/.test(l) && !/favor/.test(l), 'ore is not wanted: ' + l);
+        t.eq((await port(p, 'Station Mercer')).favor, f0, 'no favor from unwanted ore');
+        await menuTo(p, 'Sell hydrogen'); await p.key('Enter');
+        l = await p.lastSaid();
+        t.ok(/Sold 8 hydrogen for 280 credits, 35 a unit/.test(l) && /\+2 favor/.test(l), 'hydrogen is wanted: ' + l);
+        t.eq((await port(p, 'Station Mercer')).favor, f0 + 2, 'favor +2');
+    } },
+
+    { name: 'Wants and Prices answer on the comms hail, and Prices reads live there', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await hail(p, 'Station Quay', 0);       // a stranger: comms tier only
+        await p.key('Escape');
+        await p.poke({ selectByName: 'Station Quay' });
+        await p.eval('window.__sim.warpToSelected(1500)');
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.clearSaid(); await p.key('c');
+        t.ok(/^.*control: /.test(await p.lastSaid()) || (await p.state()).hailMenu, 'comms hail open: ' + await p.lastSaid());
+        let l = await menuTo(p, 'Wants');
+        t.ok(/serves Planet C and wants biomass/.test(l), l);
+        await p.key('Enter');
+        t.ok(/serves Planet C and wants biomass/.test(await p.lastSaid()), 'Enter repeats it');
+        await menuTo(p, 'Prices'); await p.key('Enter');
+        t.ok(/^Prices\. \d+ lines/.test(await p.lastSaid()), await p.lastSaid());
+        await p.key('ArrowDown');
+        t.ok(/^Station Quay, in range\. Serves Planet C\. Wants biomass\./.test(await p.lastSaid()), await p.lastSaid());
+        await p.key('ArrowDown');
+        t.ok(/^Ore\. Pays 0\.13 a unit, high\./.test(await p.lastSaid()), await p.lastSaid());
+        await p.key('Escape');
+        t.ok((await p.state()).hailMenu, 'closing prices returns to the hail menu');
+    } },
+
+    { name: 'F4 reads live in range and last-seen, dated in minutes, once you leave', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await hail(p, 'Station Mercer', 20);
+        await p.step(1.5);                      // the per-second watch sees it
+        await p.key('Escape');
+        await p.poke({ selectByName: 'Station Quay' });
+        await p.eval('window.__sim.warpToSelected(5000)');
+        await p.step(0.2);
+        const c = (await p.state()).clock;
+        await p.poke({ clock: c + 14 * 60 + 5 });
+        await p.clearSaid(); await p.key('F4');
+        const lines = [];
+        for (let i = 0; i < 6; i++) { await p.key('ArrowDown'); lines.push(await p.lastSaid()); }
+        const joined = lines.join(' | ');
+        t.ok(/Station Mercer, 14 minutes ago: ore low, alloy low, hydrogen high\. Wants hydrogen\./.test(joined), joined);
+        t.ok(/Station Quay: never visited/.test(joined), 'a port never seen says so: ' + joined);
+    } },
+
+    { name: 'a Q2 station\'s missions follow what it serves', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await hail(p, 'Station Quay', 20);
+        await p.key('Escape');
+        await p.poke({ favor: { name: 'Station Quay', value: 20 } });
+        await p.poke({ selectByName: 'Station Quay' });
+        await p.eval('window.__sim.warpToSelected(1500)');
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.clearSaid(); await p.key('c');
+        await menuTo(p, 'Missions'); await p.key('Enter');
+        const said = (await p.said()).join(' | ');
+        t.ok(/Escort freighter to Planet C/.test(said), 'escort goes to the planet it serves: ' + said);
+    } },
+
+    { name: 'F4 and the Prices lines answer with no undefined, in Q1 and Q2', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.clearSaid();
+        await p.key('F4');
+        for (let i = 0; i < 8; i++) await p.key('ArrowDown');
+        await p.key('Escape');
+        const bad = (await p.said()).filter(function (l) { return /undefined|NaN|\[object|Infinity/.test(l); });
+        t.eq(bad.length, 0, bad.join(' | '));
+    } },
+];

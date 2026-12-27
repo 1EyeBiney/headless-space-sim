@@ -382,7 +382,13 @@ var CFG_DEFAULTS = {
     // then every sale counts, at these per-category rates (ore's own rate
     // raised 200->500 per point, SPEC 3.33 — Brian: the old number was too
     // big a jump; hydrogen/biomass aren't real resources yet).
-    favorPerWantUnit: { ore: 500, salvage: 4, alloy: 4 },
+    favorPerWantUnit: { ore: 500, salvage: 4, alloy: 4, hydrogen: 4, biomass: 2 },
+    // SPEC 3.11: the two base prices the old flat table never had, and the
+    // band (against a category's own base) F4 calls high / low.
+    hydrogenCredit: 25,
+    biomassCredit: 15,
+    priceHighAt: 1.1,
+    priceLowAt: 0.9,
     donateOrePerFavor: 2000,  // SPEC 3.33: Donate ore's own, separate rate — a full 20,000-ore
                               // hold (cargoMax, once 3.14 exists; today's actual max hold) is
                               // exactly Known, Brian's other stranger-gate path
@@ -2684,26 +2690,6 @@ function makeQuadrantRoster() {
     return list;
 }
 
-// The nearest real planet/field, for mission flavor text (SPEC 2.17's
-// escort/defend labels) — the delivery run keeps naming its own Planet
-// Auren / Field Kappa; the open quadrant never advertises a place that
-// isn't actually there.
-function missionDestinationPlanet() {
-    if (demo) return 'Planet Auren';
-    var best = null, bestD = Infinity;
-    quadrantRows().forEach(function (q) {
-        if (q.poiType !== 'planet') return;
-        var d = len(sub(rowPos(q), ship.pos));
-        if (d < bestD) { bestD = d; best = q.name; }
-    });
-    return best || 'the nearest planet';
-}
-function missionDestinationField() {
-    if (demo) return 'Field Kappa';
-    var q = currentQuadrant();
-    return (q && q.fields.length) ? q.fields[0].name : 'the nearest field';
-}
-
 // The station nearest a given position, for the tug (SPEC 2.16) now that
 // there can be more than one — the delivery run's fixed sector still only
 // ever has Station Meridian, so it stays the answer there unconditionally.
@@ -3186,6 +3172,7 @@ var HELP_SECTIONS = [
         function () { return 'A distress call sends you out as the tug this time: a disabled ship drifts nearby, calling for help. Tractor it in and E recovers it, then bring it home to the station that offered the call for ' + CFG.distressCredits + ' credits — no weapons involved.'; },
         function () { return 'Station Meridian also offers a timed delivery contract: clear the current Contested Zone, mine ' + CFG.demoOreGoal + ' ore at any field, and dock here with it — the ore\'s own price plus ' + CFG.contractCredits + ' credits, and its own best-time log, separate from the fixed Delivery run. Selling ore is blocked while one is open.'; },
         'Docked, the station menu opens, your hull, missiles, decoys, and warp tank are full, the beacons outside go quiet, and the ship is held until you undock — which puts you ' + CFG.undockDist + ' out, facing away, with the no-warp zone still to thrust clear of.',
+        function () { return 'F4 is the prices screen. Q1\'s two stations pay flat rates and have no market; from Q2 on, each station pays its own price per category — ore, salvage, alloy, hydrogen, biomass — spoken as a price a unit and the word high, normal, or low, with Wanted on what it wants. Selling a wanted good earns favor; selling anything else earns only credits. In comms range F4 reads that port live; every other port reads as last seen, dated in play minutes. Prices and Wants are also on the hail menus.'; },
         'The station menu sells your ore for credits, offers modules to fit to your ship, and undocks you. Up and down arrows browse it, Enter selects, Escape undocks from anywhere in the menu.',
         'Every module has a real effect, a price in credits, and a mass cost — no friction in space, so a heavier ship turns and thrusts a little slower for every module it carries. Fitted modules stay with you across sessions.',
         'Q also works inside encounters: any time while mining, or in a combat zone once every hostile is down. Enter on a map line departs straight for that point.',
@@ -3278,6 +3265,7 @@ var KEY_DESCRIPTIONS = {
     '3': 'Select laser slot 3.', '4': 'Select laser slot 4.',
     '5': 'Select laser slot 5.', '6': 'Select laser slot 6.',
     f2: 'Ship status: the full reference, one heading per system — hull, shields, lasers, missiles, decoys, warp, reaction mass, thrusters, extractor, vacuum, sensor, repair crew, systems, cargo, modules. Arrows read line by line, H jumps between headings, a letter jumps to one, left and right cycle a laser slot\'s level right there and re-read it with the new numbers, Escape closes it.',
+    f4: 'Prices: what a station pays for ore, salvage, alloy, hydrogen, and biomass, and what it wants. In comms range of a market it reads live; every other port reads as last seen, dated in play minutes. Arrows read it line by line, Escape closes it.',
     f3: 'Resources: ore, salvage, alloy, reaction mass, warp charge, hydrogen, credits, missiles, and decoys, each with what it is for. Arrows read it line by line, Escape closes it.',
     f: function () { return mode === 'turret' ? 'Fire a missile in the selected turret zone — a guaranteed clear, no cooldown, from a small shared magazine.' : 'Fire a homing missile. Needs the selected target inside your missile zone, and kept there for the whole flight. You carry ' + CFG.missileMax + '.'; },
     b: function () { return 'Engage or release the tractor beam on the selected rock or core while mining — tier ' + tractorLevel() + ' owned, pulling, reaching, and costing reaction mass accordingly. Needs the target centered to latch; once latched, facing no longer matters. Firing a laser, the extractor, or the vacuum cuts it off.'; },
@@ -8376,6 +8364,117 @@ function resourceScreenKey(lname) {
     }
 }
 
+// ---- F4 prices screen (SPEC 3.11, A.12) ----------------------------------------
+// Same shell as F2/F3. In comms range of a Q2 station it reads that port's
+// live price per category; every other port reads LAST SEEN — dated in
+// play-minutes, the pilot's own memory (a blind trader can't glance at a
+// chart). Q1's stations have no market: F4 there says so and reads the flat
+// rates, so the screen always answers.
+var priceScreen = { open: false, idx: -1, lines: [], fromMenu: false };
+var portWatchIn = 0;
+
+function wantsLine(name) {
+    var d = PORTS[name];
+    if (!d) return name + ' has no wants on file. Every sale counts toward favor here.';
+    return name + ' serves ' + d.serves + ' and wants ' + d.wants.join(' and ') +
+           '. Selling a wanted good earns favor; the rest only earns credits.';
+}
+
+// Record what the pilot now knows of this port — called whenever they are in
+// comms range (the per-second watch) or touch it (a hail, a sale, a dock).
+function markPortSeen(name) {
+    if (!PORTS[name]) return;
+    var q = currentQuadrant();
+    if (!q) return;
+    var port = ensurePort(q, name), words = {};
+    PORT_CATEGORIES.forEach(function (c) { words[c] = marketWord(name, c); });
+    port.seen = { t: profile.clock, words: words, wants: PORTS[name].wants.slice() };
+}
+function watchPorts() {
+    if (mode !== 'sector' || demo) return;
+    targets.forEach(function (t) {
+        if (t.poiType === 'station' && PORTS[t.name] && len(sub(t.pos, ship.pos)) <= stationRangeFor('comm', t.name)) {
+            markPortSeen(t.name);
+        }
+    });
+}
+
+function priceLineFor(name, cat) {
+    var w = marketWord(name, cat);
+    return capFirst(cat) + '. Pays ' + fmtPrice(sellUnitPrice(name, cat)) + ' a unit, ' + w +
+           (portWants(name, cat) ? '. Wanted.' : '.');
+}
+function agoText(t) {
+    var m = Math.floor((profile.clock - t) / 60);
+    return m < 1 ? 'just now' : m === 1 ? '1 minute ago' : m + ' minutes ago';
+}
+
+function buildPriceLines(focusName) {
+    var lines = [];
+    var stationRows = quadrantRows().filter(function (r) { return r.poiType === 'station' && PORTS[r.name]; });
+    if (!stationRows.length) {
+        lines.push('Prices are not posted here: this quadrant\'s stations pay flat rates, and every sale counts toward favor. Markets, with prices that differ port to port and wants, begin in Q2.');
+        PORT_CATEGORIES.forEach(function (c) {
+            if (c === 'biomass') return;
+            lines.push(capFirst(c) + '. Pays ' + fmtPrice(basePrice(c)) + ' a unit.');
+        });
+        return lines;
+    }
+    var q = currentQuadrant();
+    stationRows.forEach(function (r) {
+        var live = focusName === r.name;
+        if (!live && mode === 'sector' && !demo) {
+            var t = targets.filter(function (x) { return x.name === r.name; })[0];
+            live = !!(t && len(sub(t.pos, ship.pos)) <= stationRangeFor('comm', r.name));
+        }
+        if (live) {
+            lines.push(r.name + ', in range. Serves ' + PORTS[r.name].serves + '. Wants ' + PORTS[r.name].wants.join(' and ') + '.');
+            PORT_CATEGORIES.forEach(function (c) { lines.push(priceLineFor(r.name, c)); });
+            return;
+        }
+        var seen = q && q.ports && q.ports[r.name] && q.ports[r.name].seen;
+        if (!seen) { lines.push(r.name + ': never visited. Get within comms range to see its prices.'); return; }
+        var odd = PORT_CATEGORIES.filter(function (c) { return seen.words[c] !== 'normal'; })
+                                 .map(function (c) { return c + ' ' + seen.words[c]; });
+        lines.push(r.name + ', ' + agoText(seen.t) + ': ' + (odd.length ? odd.join(', ') : 'ordinary prices') +
+                   '. Wants ' + seen.wants.join(' and ') + '.');
+    });
+    return lines;
+}
+
+function openPriceScreen(focusName) {
+    priceScreen.fromMenu = !!(docked || hailMenu.open);
+    priceScreen.open = true;
+    priceScreen.idx = -1;
+    priceScreen.lines = buildPriceLines(focusName || null);
+    keysDown = {};
+    thrusterSync(null);
+    if (SIM.audio.ctx && SIM.audio.masterGain && !menuOpen && !priceScreen.fromMenu) SIM.audio.ramp(SIM.audio.masterGain.gain, 0.0001, 0.2);
+    say('Prices. ' + priceScreen.lines.length + ' lines. Down arrow reads line by line, Escape closes.');
+}
+
+function closePriceScreen() {
+    priceScreen.open = false;
+    if (SIM.audio.ctx && SIM.audio.masterGain && !menuOpen && !priceScreen.fromMenu) SIM.audio.ramp(SIM.audio.masterGain.gain, CFG.masterGain, 0.2);
+    say('Prices closed.');
+}
+
+function priceScreenKey(lname) {
+    if (lname === 'escape' || lname === 'f4') { closePriceScreen(); return; }
+    var n = priceScreen.lines.length;
+    if (lname === 'arrowdown') {
+        if (priceScreen.idx < n - 1) { priceScreen.idx++; say(priceScreen.lines[priceScreen.idx]); }
+        else { SIM.audio.blip(220, 80, 0.1); say('End of the list.'); }
+    } else if (lname === 'arrowup') {
+        if (priceScreen.idx > 0) { priceScreen.idx--; say(priceScreen.lines[priceScreen.idx]); }
+        else { priceScreen.idx = 0; SIM.audio.blip(220, 80, 0.1); say('Top of the list.'); }
+    } else if (lname === 'y') {
+        speakTotals();
+    } else {
+        say('Up and down arrows read prices, Escape closes.');
+    }
+}
+
 // ============================== 8B. SECTOR ==================================
 // The quadrant map (Q): a browsable overlay in the help-screen style. The
 // sim freezes and the world ducks while it is open; Enter sets the nav
@@ -8835,44 +8934,91 @@ function tugArrives() {
 // Same shell as the mission menu: arrows navigate, a click per move, Enter
 // selects with a beat, Escape (or X) undocks. Not yet the shared listMenu
 // the plan describes — see CLAUDE.md's note on the run log for why.
+var PRICES_ITEM = {
+    label: 'Prices',
+    desc: function () { return PORTS[currentPortName()] ? 'What this port pays, and what it wants.' : 'The flat rates Q1 pays.'; },
+    run: function () { openPriceScreen(currentPortName()); }
+};
+function currentPortName() {
+    return docked && docked.poi ? docked.poi.name : (hailMenu.open && hailMenu.poi ? hailMenu.poi.name : null);
+}
+// ---- ports and prices (SPEC 3.11, A.10) -------------------------------------
+// Only quadrant 2's stations have a market; Q1's two keep flat rates and no
+// wants (every sale there still counts toward favor, as before). `bias`
+// moves a category's price against its base, and it is the guarantee that
+// prices DIVERGE between ports — what makes hauling (3.20) worth flying.
+// `wants` are the categories that earn favor when sold there; `serves` is
+// the point the port exists for (3.11: its missions follow it). Every name
+// and bias is a placeholder for Brian's ear.
+var PORT_CATEGORIES = ['ore', 'salvage', 'alloy', 'hydrogen', 'biomass'];
+var PORTS = {
+    'Station Quay':   { kind: 'station', serves: 'Planet C',
+                        wants: ['biomass'],
+                        bias: { ore: 0.3, salvage: 0, alloy: 0, hydrogen: -0.2, biomass: 0.4 } },
+    'Station Mercer': { kind: 'station', serves: 'Gate Left',
+                        wants: ['hydrogen'],
+                        bias: { ore: -0.2, salvage: 0, alloy: -0.3, hydrogen: 0.4, biomass: 0 } }
+};
+function basePrice(cat) {
+    return cat === 'ore' ? 1 / CFG.oreCreditRate
+         : cat === 'salvage' ? CFG.salvageCredit
+         : cat === 'alloy' ? CFG.alloyCredit
+         : cat === 'hydrogen' ? CFG.hydrogenCredit
+         : CFG.biomassCredit;
+}
+function portWants(name, cat) { var d = PORTS[name]; return !!(d && d.wants.indexOf(cat) >= 0); }
+// What the port pays per unit when the pilot sells (3.12 will fold saturation in here).
+function sellUnitPrice(name, cat) {
+    var d = PORTS[name];
+    return basePrice(cat) * (1 + (d && d.bias[cat] || 0));
+}
+function saleValue(name, cat, n) { return Math.floor(n * sellUnitPrice(name, cat) + 1e-9); }
+function marketWord(name, cat) {
+    var r = sellUnitPrice(name, cat) / basePrice(cat);
+    return r >= CFG.priceHighAt ? 'high' : r <= CFG.priceLowAt ? 'low' : 'normal';
+}
+function fmtPrice(v) { return String(Math.round(v * 100) / 100); }
+function holdOf(cat) { return cat === 'ore' ? ore : ((profile && profile.resources[cat]) || 0); }
+function catLabel(cat) { return cat === 'ore' ? 'ore' : cat; }
+
+// "Sell 12 alloy for 168 credits, 14 a unit, low here, wanted."
+function sellDescFor(cat, poi) {
+    if (cat === 'ore' && oreSellBlocked()) return 'Blocked — that ore is the delivery.';
+    var n = holdOf(cat);
+    if (n <= 0) return 'No ' + catLabel(cat) + ' in the hold.';
+    var name = poi && poi.name;
+    var line = 'Sell ' + n + ' ' + catLabel(cat) + ' for ' + saleValue(name, cat, n) + ' credits, ' +
+               fmtPrice(sellUnitPrice(name, cat)) + ' a unit';
+    if (PORTS[name]) {
+        var w = marketWord(name, cat);
+        if (w !== 'normal') line += ', ' + w + ' here';
+        if (portWants(name, cat)) line += ', wanted';
+    }
+    return line + '.';
+}
+// One factory for every Sell line (station menu and transporter menu both).
+function makeSellItem(cat, getPoi) {
+    return {
+        label: 'Sell ' + cat,
+        desc: function () { return sellDescFor(cat, getPoi()); },
+        ready: function () {
+            if (cat === 'ore' && oreSellBlocked()) {
+                say('That ore is the delivery. Dock at Station Meridian to hand it over.');
+                return false;
+            }
+            if (holdOf(cat) <= 0) { say('No ' + cat + ' to sell.'); return false; }
+            return true;
+        },
+        run: function () { sellCategory(cat, getPoi()); }
+    };
+}
+
 var STATION_ITEMS = [
-    { label: 'Sell ore',
-      desc: function () {
-          if (oreSellBlocked()) return 'Blocked — that ore is the delivery.';
-          return ore > 0 ? 'Sell ' + ore + ' ore for ' + Math.floor(ore / CFG.oreCreditRate) + ' credits.'
-                          : 'No ore in the hold.';
-      },
-      ready: function () {
-          if (oreSellBlocked()) {
-              say('That ore is the delivery. Dock at Station Meridian to hand it over.');
-              return false;
-          }
-          if (ore <= 0) { say('No ore to sell.'); return false; }
-          return true;
-      },
-      run: function () { sellOre(); } },
-    { label: 'Sell salvage',
-      desc: function () {
-          var n = profile.resources.salvage;
-          return n > 0 ? 'Sell ' + n + ' salvage for ' + (n * CFG.salvageCredit) + ' credits.'
-                       : 'No salvage in the hold.';
-      },
-      ready: function () {
-          if (profile.resources.salvage <= 0) { say('No salvage to sell.'); return false; }
-          return true;
-      },
-      run: function () { sellResource('salvage', CFG.salvageCredit, docked.poi); } },
-    { label: 'Sell alloy',
-      desc: function () {
-          var n = profile.resources.alloy;
-          return n > 0 ? 'Sell ' + n + ' alloy for ' + (n * CFG.alloyCredit) + ' credits.'
-                       : 'No alloy in the hold.';
-      },
-      ready: function () {
-          if (profile.resources.alloy <= 0) { say('No alloy to sell.'); return false; }
-          return true;
-      },
-      run: function () { sellResource('alloy', CFG.alloyCredit, docked.poi); } },
+    makeSellItem('ore', function () { return docked.poi; }),
+    makeSellItem('salvage', function () { return docked.poi; }),
+    makeSellItem('alloy', function () { return docked.poi; }),
+    makeSellItem('hydrogen', function () { return docked.poi; }),
+    PRICES_ITEM,
     { label: 'Modules',
       desc: function () {
           return MODULES.length + ' modules on file, ' + ownedModules().length + ' fitted. ' +
@@ -8906,21 +9052,7 @@ function oreSellBlocked() { return !!((demo && !demo.delivered) || (contract && 
 // sale counts as if it were wanted for now — flagged in SPEC.md. Folded
 // into the SAME say() as the credit total (the SPEC 2.15 rule), never a
 // separate call.
-function sellOreAt(poi) {
-    var sold = ore;
-    var earned = Math.floor(ore / CFG.oreCreditRate);
-    ore = 0;
-    profile.credits += earned;
-    // A sale is a real interaction even when it's too small to cross a
-    // whole favor point — touch first (regardless), then apply whatever
-    // whole-point gain it earned on top.
-    touchStationVisit(poi.name);
-    var favorGain = Math.floor(sold / CFG.favorPerWantUnit.ore);
-    if (favorGain > 0) gainFavor(poi, favorGain);
-    saveProfile();
-    say('Sold for ' + earned + ' credits. Balance ' + profile.credits + '.' +
-        (favorGain > 0 ? ' +' + favorGain + ' favor.' : ''));
-}
+function sellOreAt(poi) { sellCategory('ore', poi); }
 function sellOre() { sellOreAt(docked.poi); }
 
 // SPEC 3.33: donate the whole hold for favor, no credits — its own rate
@@ -8940,20 +9072,26 @@ function donateOreAt(poi) {
         (favorGain > 0 ? ' +' + favorGain + ' favor.' : ' Not enough for a point of favor.'));
 }
 
-// Salvage and alloy (SPEC 2.15): the same sell-for-credits shape as ore,
-// at a flat per-unit price rather than ore's per-10 rate — they're rarer.
-function sellResource(key, pricePerUnit, poi) {
-    var n = profile.resources[key];
-    var earned = n * pricePerUnit;
-    profile.resources[key] = 0;
+// SPEC 3.11: one sale path for every category — the whole hold of it, at
+// this port's own price. Favor from the sale (SPEC 3.23) applies only to a
+// WANTED category at a port that has wants (Q2's); Q1's two stations have
+// none on file, so there every sale still counts as it always did. One
+// say(), never two (SPEC 2.15).
+function sellCategory(cat, poi) {
+    var n = holdOf(cat);
+    var name = poi.name;
+    var earned = saleValue(name, cat, n);
+    if (cat === 'ore') ore = 0; else profile.resources[cat] = 0;
     profile.credits += earned;
-    touchStationVisit(poi.name);
-    var favorGain = Math.floor(n / CFG.favorPerWantUnit[key]);
+    touchStationVisit(name);
+    var counts = !PORTS[name] || portWants(name, cat);
+    var favorGain = counts ? Math.floor(n / CFG.favorPerWantUnit[cat]) : 0;
     if (favorGain > 0) gainFavor(poi, favorGain);
     saveProfile();
-    say('Sold for ' + earned + ' credits. Balance ' + profile.credits + '.' +
-        (favorGain > 0 ? ' +' + favorGain + ' favor.' : ''));
+    say('Sold ' + n + ' ' + cat + ' for ' + earned + ' credits, ' + fmtPrice(sellUnitPrice(name, cat)) +
+        ' a unit. Balance ' + profile.credits + '.' + (favorGain > 0 ? ' +' + favorGain + ' favor.' : ''));
 }
+function sellResource(key, pricePerUnit, poi) { sellCategory(key, poi); }
 
 // ---- Modules submenu --------------------------------------------------------
 // SPEC 3.33: Honored's 25% discount applies to the credits price only —
@@ -9223,6 +9361,10 @@ var COMM_ITEMS = [
                   : 'Escort or defend work, or a distress call, offered from here.');
       },
       run: function () { hailMenu.submenu = 'missions'; missionIdx = 0; say(missionsMenuIntro()); } },
+    PRICES_ITEM,
+    { label: 'Wants',
+      desc: function () { return wantsLine(hailMenu.poi.name); },
+      run: function () { say(wantsLine(hailMenu.poi.name)); } },
     DONATE_ORE_ITEM,
     { label: 'Close', desc: 'Break off the hail.',
       run: function () { closeHailMenu(); } }
@@ -9244,43 +9386,11 @@ var TRANSPORTER_ITEMS = [
           missiles = CFG.missileMax; chaff = CFG.chaffMax; autoTargetCharges = CFG.autoTargetCharges;
           say(did ? 'Missiles, decoys, and auto-target restocked.' : 'Already full.');
       } },
-    { label: 'Sell ore',
-      desc: function () {
-          if (oreSellBlocked()) return 'Blocked — that ore is the delivery.';
-          return ore > 0 ? 'Sell ' + ore + ' ore for ' + Math.floor(ore / CFG.oreCreditRate) + ' credits.'
-                          : 'No ore in the hold.';
-      },
-      ready: function () {
-          if (oreSellBlocked()) {
-              say('That ore is the delivery. Dock at Station Meridian to hand it over.');
-              return false;
-          }
-          if (ore <= 0) { say('No ore to sell.'); return false; }
-          return true;
-      },
-      run: function () { sellOreAt(hailMenu.poi); } },
-    { label: 'Sell salvage',
-      desc: function () {
-          var n = profile.resources.salvage;
-          return n > 0 ? 'Sell ' + n + ' salvage for ' + (n * CFG.salvageCredit) + ' credits.'
-                       : 'No salvage in the hold.';
-      },
-      ready: function () {
-          if (profile.resources.salvage <= 0) { say('No salvage to sell.'); return false; }
-          return true;
-      },
-      run: function () { sellResource('salvage', CFG.salvageCredit, hailMenu.poi); } },
-    { label: 'Sell alloy',
-      desc: function () {
-          var n = profile.resources.alloy;
-          return n > 0 ? 'Sell ' + n + ' alloy for ' + (n * CFG.alloyCredit) + ' credits.'
-                       : 'No alloy in the hold.';
-      },
-      ready: function () {
-          if (profile.resources.alloy <= 0) { say('No alloy to sell.'); return false; }
-          return true;
-      },
-      run: function () { sellResource('alloy', CFG.alloyCredit, hailMenu.poi); } },
+    makeSellItem('ore', function () { return hailMenu.poi; }),
+    makeSellItem('salvage', function () { return hailMenu.poi; }),
+    makeSellItem('alloy', function () { return hailMenu.poi; }),
+    makeSellItem('hydrogen', function () { return hailMenu.poi; }),
+    PRICES_ITEM,
     { label: 'Buy reaction mass',
       desc: function () {
           if (rcs >= CFG.rcsMax) return 'Reaction mass tank already full.';
@@ -9363,12 +9473,31 @@ function activeMissions() {
     return (hailMenu.poi && hailMenu.poi.name === 'Station Meridian') ? MISSIONS.concat([CONTRACT_MISSION]) : MISSIONS;
 }
 
+// SPEC 3.11: a Q2 station's missions follow what it SERVES — the escort goes
+// to the planet it serves, the miner to defend is at the field nearest what
+// it serves — so favor and the missions tell one story. A station with no
+// PORTS entry (Q1's two) keeps the old "nearest to the ship" rule. The
+// anchor is the hail currently open, or the station whose mission is live.
+function missionAnchorPortName() {
+    var n = hailMenu.open && hailMenu.poi ? hailMenu.poi.name
+          : (mission && mission.poiName) ? mission.poiName : null;
+    return n && PORTS[n] ? n : null;
+}
+function rowByName(name) {
+    return quadrantRows().filter(function (r) { return r.name === name; })[0] || null;
+}
 function missionDestinationPlanet() {
     if (demo) return 'Planet Auren';
+    var anchor = missionAnchorPortName();
+    if (anchor) {
+        var sr = rowByName(PORTS[anchor].serves);
+        if (sr && sr.poiType === 'planet') return sr.name;
+    }
+    var from = anchor ? rowPos(rowByName(anchor)) : ship.pos;
     var best = null, bestD = Infinity;
     quadrantRows().forEach(function (q) {
         if (q.poiType !== 'planet') return;
-        var d = len(sub(rowPos(q), ship.pos));
+        var d = len(sub(rowPos(q), from));
         if (d < bestD) { bestD = d; best = q.name; }
     });
     return best || 'the nearest planet';
@@ -9376,7 +9505,16 @@ function missionDestinationPlanet() {
 function missionDestinationField() {
     if (demo) return 'Field Kappa';
     var q = currentQuadrant();
-    return (q && q.fields.length) ? q.fields[0].name : 'the nearest field';
+    if (!q || !q.fields.length) return 'the nearest field';
+    var anchor = missionAnchorPortName();
+    if (!anchor) return q.fields[0].name;
+    var sr = rowByName(PORTS[anchor].serves) || rowByName(anchor);
+    var from = rowPos(sr), best = q.fields[0], bestD = Infinity;
+    q.fields.forEach(function (f) {
+        var d = len(sub(ringPos(f), from));
+        if (d < bestD) { bestD = d; best = f; }
+    });
+    return best.name;
 }
 
 // SPEC 3.28: the contract can't be (re-)offered while one is already open —
@@ -9758,6 +9896,7 @@ function touchStationVisit(poiName) {
     if (demo) return;
     ensureQuadrantHome();
     touchPort(ensurePort(currentQuadrant(), poiName));
+    markPortSeen(poiName);   // SPEC 3.11: a touch is also a sighting
 }
 
 // ideas6: undocking drops the ship undockDist (1000) out along the arrival
@@ -10434,6 +10573,9 @@ function onKeyDown(e) {
     // F3 resources, same shell.
     if (resourceScreen.open) { resourceScreenKey(lname); return; }
 
+    // F4 prices (SPEC 3.11), same shell.
+    if (priceScreen.open) { priceScreenKey(lname); return; }
+
     // The Sound settings list, same shell (reached from the mission menu).
     if (soundMenu.open) { soundKey(lname); return; }
 
@@ -10626,6 +10768,7 @@ function onKeyDown(e) {
         case 'f1':     openHelp(); break;
         case 'f2':     openShipScreen(); break;
         case 'f3':     openResourceScreen(); break;
+        case 'f4':     openPriceScreen(); break;
         case 'f12':
             describeMode = true;
             say('Explore mode on. Press any key to hear what it does. F12 or Escape turns it off.');
@@ -10776,6 +10919,8 @@ function simTick(dt) {
         // === 'sector'`, so a combat/mining visit just doesn't tick this;
         // leaving one is its own transition save in returnToSector).
         if (mode === 'sector') {
+            portWatchIn -= dt;
+            if (portWatchIn <= 0) { portWatchIn = 1; watchPorts(); }
             quadrantAutosaveIn -= dt;
             if (quadrantAutosaveIn <= 0) { saveProfile(); quadrantAutosaveIn = CFG.quadrantSaveEveryS; }
         }
@@ -11297,6 +11442,7 @@ window.__sim = {
         if (o && o.missionElapsed !== undefined && mission) mission.elapsed = o.missionElapsed;
         if (o && o.credits !== undefined && profile) profile.credits = o.credits;
         if (o && o.alloy !== undefined && profile) profile.resources.alloy = o.alloy;
+        if (o && o.salvage !== undefined && profile) profile.resources.salvage = o.salvage;
         if (o && o.hydrogen !== undefined && profile) profile.resources.hydrogen = o.hydrogen;   // SPEC 3.79 test hook
         if (o && o.laserHealth && profile) Object.assign(profile.laserHealth, o.laserHealth);
         if (o && o.laserLevels && profile) Object.assign(profile.laserLevels, o.laserLevels);
@@ -11841,6 +11987,8 @@ function menuSubKey(lname, name) {
         openShipScreen();
     } else if (lname === 'f3') {
         openResourceScreen();
+    } else if (lname === 'f4') {
+        openPriceScreen();
     } else if (lname === 'f12') {
         describeMode = true;
         say('Explore mode on. Press any key to hear what it does. F12 or Escape turns it off.');
@@ -11892,6 +12040,8 @@ function menuKey(lname, name) {
         openShipScreen();
     } else if (lname === 'f3') {
         openResourceScreen();
+    } else if (lname === 'f4') {
+        openPriceScreen();
     } else if (lname === 'f12') {
         describeMode = true;
         say('Explore mode on. Press any key to hear what it does. F12 or Escape turns it off.');

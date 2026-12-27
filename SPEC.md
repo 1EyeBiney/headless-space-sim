@@ -10679,3 +10679,42 @@ name, number and the transit's sound are placeholders for Brian).
   planets as ports (3.19) and its prices (3.11/3.12).
 
 Next in order: 3.11 (ports, F4) → 3.12 → 3.19 → 3.20 → 3.20b → 3.23b.
+
+---
+
+## Round 71 (Sonnet, 2026-12-27) — 3.11 DONE (ports and F4)
+
+Machine-tested only (`tests/suites/70_markets.js`, 8 tests; full suite 89);
+every price, bias and want is a placeholder. `docs/BRIAN_TEST_LIST.md` now
+tracks what Brian should try when he has time.
+- **`PORTS`** (Q2's two stations only; Q1's stay flat with no wants, so the
+  delivery run and every Q1 test are untouched): `serves`, `wants`, `bias`
+  per category. Station Quay serves Planet C, wants biomass; ore +0.3
+  (0.13 a unit), hydrogen −0.2, biomass +0.4. Station Mercer serves Gate
+  Left, wants hydrogen; ore −0.2, alloy −0.3, hydrogen +0.4.
+- **Categories** ore, salvage, alloy, hydrogen, biomass; `hydrogenCredit` 25,
+  `biomassCredit` 15, high/low band ±10% of base. `sellUnitPrice(name, cat)`
+  is the one place 3.12's saturation will plug in; `saleValue` floors.
+- **One sale path**: `sellCategory(cat, poi)` replaces the three sell
+  functions; `makeSellItem(cat, getPoi)` builds every Sell line (station
+  menu and transporter menu). **Sell hydrogen** is new at every port.
+  The Sell line and the sale both name the price: "Sell 10 alloy for 140
+  credits, 14 a unit, low here." / "Sold 8 hydrogen for 280 credits, 35 a
+  unit. Balance N. +2 favor." Favor from a sale applies only to a wanted
+  category at a port that has wants (`favorPerWantUnit` gained hydrogen 4,
+  biomass 2); Q1's stations still count every sale.
+- **Prices and Wants** lines on the comms hail; **Prices** on the
+  transporter and station menus. **F4** (same shell as F3): live per-
+  category lines for a port in comms range (or the hail's own), "last seen
+  N minutes ago: ore low, alloy low, hydrogen high. Wants hydrogen." for the
+  rest (`port.seen`, written by `markPortSeen` on a per-second watch and on
+  any touch), "never visited" for ports not yet seen, flat-rate lines in Q1.
+  Closing F4 from a menu returns to the menu without re-ramping the master.
+- **Missions follow what a port serves**: the escort goes to the planet it
+  serves (nearest planet to the station if it serves a gate); the miner to
+  defend is at the field nearest what it serves.
+  `missionDestinationPlanet/Field` lost a dead duplicate definition.
+- New test hook `poke({salvage})`. F1 (System section), `KEY_DESCRIPTIONS`
+  and README gained F4.
+- **Biomass cannot be obtained yet** (3.19 next) — Quay's want is dormant
+  until then.
