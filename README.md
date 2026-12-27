@@ -127,6 +127,16 @@ the ore's usual price plus a bonus, on its own clock, with its own
 best-time log in the run log. Selling ore is blocked while one is open,
 same as it is during the fixed delivery run above.
 
+**Planets and biomass (Q2).** A planet in Q2 is a port, at planet scale: C
+within 3000 hails it, within 900 (Known favor) opens its transporter, and
+within 300 at a full stop (Trusted favor) lands you. Landed, you sell and buy
+at the planet's own prices; repairs and reaction mass are free and the warp
+tank refills, but there is no armory, no modules and no shipyard. A planet
+pays well for salvage and hydrogen, little for ore, and sells **biomass**
+(5 a unit in the hold). The station that serves that planet wants it: carry
+biomass up from the planet and sell it for credits and a great deal of favor.
+F4 lists the planets' prices like any port's.
+
 **Gates and Q2.** Q1 has four gates, each fixed on the outer ring in the
 direction it leads — right, left, above, below. Only the right one, the
 **Jump Gate**, goes anywhere yet: to **Q2**, one cell right. The other three

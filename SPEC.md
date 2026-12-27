@@ -10718,3 +10718,37 @@ tracks what Brian should try when he has time.
   and README gained F4.
 - **Biomass cannot be obtained yet** (3.19 next) — Quay's want is dormant
   until then.
+
+## Round 71 (continued) — 3.19 DONE (planets as ports, with biomass and the buy path)
+
+Machine-tested only (5 more tests in `70_markets.js`, full suite 94); every
+range, price and bias is a placeholder.
+- **Planets C and D are ports** (`PORTS` kind `planet`, `sells: ['biomass']`,
+  wants nothing): comm 3000 / transporter 900 / land 300, hull radius 200
+  (`poiHullRadius`; Q1's planets and the delivery run's Auren keep the old
+  radius). Landing needs a full stop and Trusted favor, same gates as a
+  station ("landing denied" wording). `docked.kind = 'planet'`.
+- **Landed:** "Landed on Planet C." Repairs, reaction mass and warp tank
+  free as at a station; **no missile/decoy/auto-target restock** and no
+  Modules or Lasers lines. The planet menu: Sell ore/salvage/alloy/
+  hydrogen/biomass, Buy biomass, Prices, Launch ("Launched."). Hailed
+  (transporter, Known): the same sells and buys plus Buy reaction mass and
+  Donate ore. Comms tier: Prices, Wants, Donate ore, Close. A synthesized
+  wind bed (`startPlanetWind`, filtered noise on the music bus) replaces the
+  station interior loop until a recording exists.
+- **Planets pay** salvage and hydrogen +40%, ore −30%, alloy base. C sells
+  biomass at 15 x 0.7 x the 1.25 buy spread = 13.13; D at 11.25; Station
+  Quay pays 21 and counts it as wanted at 2 biomass a favor — a 76-unit run
+  from C to Quay earned +38 favor and 598 credits in the test.
+- **The buy path (3.20's core) arrived early because biomass needed it:**
+  `buyUnitPrice = sellUnitPrice x CFG.buySpread (1.25)`, `buyPlan` limited
+  by credits and by hold room (biomass weighs 5), `makeBuyItem`/
+  `buyCategory`, "Bought 76 biomass for 998 credits, 13.13 a unit. Hold 380
+  of 20000. Credits left 2." Refusals name credits or a full hold. Stations
+  `sells: []` for now; 3.20 decides what each port sells.
+- `profile.resources.biomass` (migration-safe), counted in `cargoUsed`, F3,
+  Y totals (which now also read hydrogen and biomass), `state().economy`.
+  The station menu now runs each item's `ready()` check (it never did, so an
+  empty-hold sale used to say "Sold 0").
+- F4 lists planets (live in range, last-seen otherwise) with a "Sells at"
+  clause; F1 and README updated.

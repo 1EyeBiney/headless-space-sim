@@ -180,4 +180,121 @@ module.exports = [
         const bad = (await p.said()).filter(function (l) { return /undefined|NaN|\[object|Infinity/.test(l); });
         t.eq(bad.length, 0, bad.join(' | '));
     } },
+
+    // ------------------------------------------------------------ 3.19 planets
+    { name: 'a planet that trusts you can be landed on: planet menu, free repairs and fuel, no armory', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ favor: { name: 'Planet C', value: 45 }, missiles: 0, rcs: 20, rcsBattery: false });
+        await p.poke({ selectByName: 'Planet C' });
+        await p.eval('window.__sim.warpToSelected(250)');
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.clearSaid(); await p.key('c');
+        const l = await p.lastSaid();
+        t.ok(/^Landed on Planet C\./.test(l) && /Planet menu\./.test(l), 'landing line: ' + l);
+        const s = await p.state();
+        t.eq(s.docked && s.docked.poiName, 'Planet C', 'docked');
+        t.eq(s.missiles, 0, 'a planet does not restock missiles');
+        t.ok(s.rcs.pct >= 99, 'reaction mass refilled free: ' + s.rcs.pct);
+        t.ok(!/Missiles rearmed|Decoys restocked/.test(l), 'and says nothing about rearming');
+        // No Modules line on the planet menu.
+        const seen = [];
+        for (let i = 0; i < 10; i++) { await p.key('ArrowDown'); seen.push(await p.lastSaid()); }
+        const joined = seen.join(' | ');
+        t.ok(/Buy biomass/.test(joined) && /Launch/.test(joined) && !/Modules/.test(joined), 'menu items: ' + joined);
+        await menuTo(p, 'Launch'); await p.key('Enter');
+        t.ok(/^Launched\. /.test(await p.lastSaid()), await p.lastSaid());
+        t.eq((await p.state()).docked, null, 'launched');
+    } },
+
+    { name: 'a planet that does not trust you refuses the landing, and pays its own prices from the transporter', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ favor: { name: 'Planet C', value: 20 }, salvage: 10, ore: 1000 });
+        await p.poke({ selectByName: 'Planet C' });
+        await p.eval('window.__sim.warpToSelected(250)');
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.clearSaid(); await p.key('c');
+        t.ok(/landing denied/.test(await p.lastSaid()), await p.lastSaid());
+        await p.eval('window.__sim.warpToSelected(700)');     // transporter range, Known favor
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.clearSaid(); await p.key('c');
+        t.ok(/Transporter online/.test(await p.lastSaid()), await p.lastSaid());
+        let l = await menuTo(p, 'Sell salvage');
+        t.ok(/Sell 10 salvage for 420 credits, 42 a unit, high here\./.test(l), 'salvage +40%: ' + l);
+        l = await menuTo(p, 'Sell ore');
+        t.ok(/Sell 1000 ore for 70 credits, 0\.07 a unit, low here\./.test(l), 'ore -30%: ' + l);
+    } },
+
+    { name: 'biomass: bought at a planet, weighs 5 in the hold, sold to the station that serves it for credits and a lot of favor', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ favor: { name: 'Planet C', value: 20 }, credits: 1000, ore: 0 });
+        await p.poke({ selectByName: 'Planet C' });
+        await p.eval('window.__sim.warpToSelected(700)');
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.key('c');
+        let l = await menuTo(p, 'Buy biomass');
+        t.ok(/Buy biomass at 13\.13 a unit\. You can buy 76 for 998 credits\./.test(l), 'buy line: ' + l);
+        await p.key('Enter');
+        l = await p.lastSaid();
+        t.ok(/Bought 76 biomass for 998 credits, 13\.13 a unit\. Hold 380 of 20000\. Credits left 2\./.test(l), l);
+        let s = await p.state();
+        t.eq(s.economy.biomass, 76, 'in the hold');
+        t.eq(s.economy.cargo.used, 380, 'weighs 5 a unit');
+        // a same-port round trip loses: the planet pays 10.5, you paid 13.125
+        await p.key('Escape');
+        await p.clearSaid(); await p.key('i');
+        t.ok(/Hold 380 of 20000/.test(await p.lastSaid()), 'I reports it');
+        // fly to the station that serves the planet and sell
+        await hail(p, 'Station Quay', 20);
+        const f0 = (await port(p, 'Station Quay')).favor;
+        l = await menuTo(p, 'Sell biomass');
+        t.ok(/Sell 76 biomass for 1596 credits, 21 a unit, high here, wanted\./.test(l), 'Quay biomass: ' + l);
+        await p.key('Enter');
+        l = await p.lastSaid();
+        t.ok(/Sold 76 biomass for 1596 credits, 21 a unit/.test(l) && /\+38 favor/.test(l), l);
+        t.eq((await p.state()).economy.credits, 2 + 1596, 'credited');
+        t.eq((await port(p, 'Station Quay')).favor, f0 + 38, 'favor');
+    } },
+
+    { name: 'buying refuses with a full hold or an empty purse, naming which', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ favor: { name: 'Planet C', value: 20 }, credits: 5, ore: 0 });
+        await p.poke({ selectByName: 'Planet C' });
+        await p.eval('window.__sim.warpToSelected(700)');
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.key('c');
+        let l = await menuTo(p, 'Buy biomass');
+        t.ok(/Not enough credits\./.test(l), 'broke: ' + l);
+        await p.key('Enter');
+        t.ok(/Not enough credits for any/.test(await p.lastSaid()), await p.lastSaid());
+        await p.poke({ credits: 100000, ore: 19998 });
+        l = await menuTo(p, 'Buy biomass');
+        t.ok(/Hold full\./.test(l), 'full: ' + l);
+        await p.key('Enter');
+        t.ok(/Hold full\. Sell, or buy no more\./.test(await p.lastSaid()), await p.lastSaid());
+        t.eq((await p.state()).economy.biomass, 0, 'nothing bought');
+    } },
+
+    { name: 'F4 lists planets with their own live prices', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ selectByName: 'Planet D' });
+        await p.eval('window.__sim.warpToSelected(2500)');
+        await p.step(1.2);
+        await p.clearSaid(); await p.key('F4');
+        const lines = [];
+        for (let i = 0; i < 14; i++) { await p.key('ArrowDown'); lines.push(await p.lastSaid()); }
+        const j = lines.join(' | ');
+        t.ok(/Planet D, in range\. Wants nothing\./.test(j), 'planet D live in F4: ' + j);
+        t.ok(/Biomass\. Pays 9 a unit, low\. Sells at 11\.25\./.test(j), 'D sells biomass cheaply: ' + j);
+        await p.key('Escape');
+    } },
 ];

@@ -34,6 +34,17 @@ what feels wrong and I'll tune it in `CFG`.
   cheapest at Mercer. Do those gaps feel big enough to be worth a trip?
 - The Prices / Wants lines on the hail menus.
 
+**3.19 — planets as ports and biomass** (Q2)
+- Hail Planet C (3000), the transporter (900, Known favor), land (300, a full
+  stop, Trusted favor — poke is not available to you, so earn favor at the
+  planet by donating ore). Does landing feel like a different place? The
+  wind bed is a synthesized placeholder; does it read as "planet"?
+- Does it make sense that missiles/decoys are NOT restocked at a planet?
+- The biomass run: buy at Planet C (13.13 a unit), sell at Station Quay (21,
+  wanted, lots of favor). Is the profit and favor swing about right, or too
+  generous? Biomass weighs 5, so 4,000 fills the hold — does that matter?
+- A planet's hull is 200 now: does a collision feel fair?
+
 ## Older, still unheard (Rounds 40–69)
 
 - Shadow (3.62/3.76/3.82): burns now shrink 15% each; blink works inside it.

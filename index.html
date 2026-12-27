@@ -386,6 +386,12 @@ var CFG_DEFAULTS = {
     // SPEC 3.11: the two base prices the old flat table never had, and the
     // band (against a category's own base) F4 calls high / low.
     hydrogenCredit: 25,
+    // SPEC 3.19: a planet is a port at planet scale — big ranges, a big hull.
+    planetCommRange: 3000,
+    planetTransporterRange: 900,
+    planetLandRange: 300,
+    planetHullRadius: 200,
+    buySpread: 1.25,          // SPEC 3.20: a port sells at its pay price x this, so a same-port round trip always loses
     biomassCredit: 15,
     priceHighAt: 1.1,
     priceLowAt: 0.9,
@@ -889,7 +895,7 @@ function defaultProfile() {
              // style's own list was last playing, so a reload resumes
              // roughly where it left off instead of redrawing at random.
              music: { on: true, style: 'celestial', idx: 0 },
-             resources: { salvage: 0, alloy: 0, hydrogen: 0 },   // SPEC 3.74: the field this item creates
+             resources: { salvage: 0, alloy: 0, hydrogen: 0, biomass: 0 },   // SPEC 3.74: hydrogen; SPEC 3.19: biomass
              // SPEC 3.26: levels are earned at the station, not cycled for
              // free — one owned level and one health per family.
              laserLevels: { mining: 1, rapid: 1 }, laserHealth: { mining: 100, rapid: 100 },
@@ -956,12 +962,13 @@ function loadProfile() {
         profile.sound[c.id] = (i >= 0 && i < SOUND_LEVELS.length && snd[c.id] !== undefined) ? i : fallback;
     });
     beaconMode = BEACON_MODES.some(function (m) { return m.id === profile.beacons; }) ? profile.beacons : 'on';
-    if (!profile.resources || typeof profile.resources !== 'object') profile.resources = { salvage: 0, alloy: 0, hydrogen: 0 };
+    if (!profile.resources || typeof profile.resources !== 'object') profile.resources = { salvage: 0, alloy: 0, hydrogen: 0, biomass: 0 };
     if (typeof profile.resources.salvage !== 'number') profile.resources.salvage = 0;
     if (typeof profile.resources.alloy !== 'number') profile.resources.alloy = 0;
     // SPEC 3.74: the field this item creates — a pre-existing save simply
     // never had one, same backfill shape as salvage/alloy got in 2.15.
     if (typeof profile.resources.hydrogen !== 'number') profile.resources.hydrogen = 0;
+    if (typeof profile.resources.biomass !== 'number') profile.resources.biomass = 0;   // SPEC 3.19
     // v2 -> v3 (SPEC 3.10): the game clock and mission cooldowns move from
     // session-only variables into the profile; the quadrant save is new.
     if (typeof profile.clock !== 'number' || profile.clock < 0) profile.clock = 0;
@@ -1563,7 +1570,8 @@ function shipMass() {
 function cargoUsed() {
     return ore * CFG.cargoWeightOre +
            (profile ? profile.resources.alloy * CFG.cargoWeightAlloy : 0) +
-           (profile ? profile.resources.hydrogen * CFG.cargoWeightHydrogen : 0);
+           (profile ? profile.resources.hydrogen * CFG.cargoWeightHydrogen : 0) +
+           (profile ? (profile.resources.biomass || 0) * CFG.cargoWeightBiomass : 0);
 }
 function cargoRoom() { return Math.max(0, CFG.cargoMax - cargoUsed()); }
 
@@ -3172,6 +3180,7 @@ var HELP_SECTIONS = [
         function () { return 'A distress call sends you out as the tug this time: a disabled ship drifts nearby, calling for help. Tractor it in and E recovers it, then bring it home to the station that offered the call for ' + CFG.distressCredits + ' credits — no weapons involved.'; },
         function () { return 'Station Meridian also offers a timed delivery contract: clear the current Contested Zone, mine ' + CFG.demoOreGoal + ' ore at any field, and dock here with it — the ore\'s own price plus ' + CFG.contractCredits + ' credits, and its own best-time log, separate from the fixed Delivery run. Selling ore is blocked while one is open.'; },
         'Docked, the station menu opens, your hull, missiles, decoys, and warp tank are full, the beacons outside go quiet, and the ship is held until you undock — which puts you ' + CFG.undockDist + ' out, facing away, with the no-warp zone still to thrust clear of.',
+        function () { return 'In Q2 a planet is a port too, at planet scale: C within ' + CFG.planetCommRange + ' hails it, within ' + CFG.planetTransporterRange + ' with Known favor opens its transporter, and within ' + CFG.planetLandRange + ' at a full stop with Trusted favor lands you. Landed, you sell and buy at the planet\'s own prices, repairs and reaction mass are free, the warp tank refills, and Launch lifts you clear. There is no armory and no shipyard: missiles, decoys and modules wait at a station. A planet pays well for salvage and hydrogen, little for ore, and SELLS biomass, weighing ' + CFG.cargoWeightBiomass + ' a unit in the hold. The station that serves the planet wants that biomass: carry it up and sell it for credits and a great deal of favor. The planet\'s hull is bigger too, so a fast approach costs hull.'; },
         function () { return 'F4 is the prices screen. Q1\'s two stations pay flat rates and have no market; from Q2 on, each station pays its own price per category — ore, salvage, alloy, hydrogen, biomass — spoken as a price a unit and the word high, normal, or low, with Wanted on what it wants. Selling a wanted good earns favor; selling anything else earns only credits. In comms range F4 reads that port live; every other port reads as last seen, dated in play minutes. Prices and Wants are also on the hail menus.'; },
         'The station menu sells your ore for credits, offers modules to fit to your ship, and undocks you. Up and down arrows browse it, Enter selects, Escape undocks from anywhere in the menu.',
         'Every module has a real effect, a price in credits, and a mass cost — no friction in space, so a heavier ship turns and thrusts a little slower for every module it carries. Fitted modules stay with you across sessions.',
@@ -7619,6 +7628,8 @@ function speakTotals() {
                'Ore ' + ore + '. ' +
                'Salvage ' + (profile ? profile.resources.salvage : 0) + '. ' +
                'Alloy ' + (profile ? profile.resources.alloy : 0) + '. ' +
+               'Hydrogen ' + (profile ? profile.resources.hydrogen : 0) + '. ' +
+               'Biomass ' + (profile ? profile.resources.biomass : 0) + '. ' +
                'Reaction mass ' + Math.round(rcsPct()) + ' percent. ' +
                'Warp ' + warpPct() + ' percent. ' +
                'Missiles ' + missiles + ', decoys ' + chaff + '.';
@@ -8326,6 +8337,8 @@ function buildResourceLines() {
     lines.push('Hydrogen: ' + (profile ? profile.resources.hydrogen : 0) +
                 '. Scooped from the star\'s corona with V, a trace in ice dust, and combat ' +
                 'containers. Pays the jump gate\'s own fare.');
+    lines.push('Biomass: ' + (profile ? profile.resources.biomass : 0) +
+                '. Bought at a planet, weighing ' + CFG.cargoWeightBiomass + ' a unit in the hold; the station that serves that planet pays well for it and favors you for it.');
     lines.push('Credits: ' + (profile ? profile.credits : 0) + '. Spent on modules, lasers, and collision repairs.');
     lines.push(missiles + (missiles === 1 ? ' missile.' : ' missiles.') + ' Fired with F.');
     lines.push(chaff + (chaff === 1 ? ' decoy.' : ' decoys.') + ' Spent with D against an incoming missile.');
@@ -8376,6 +8389,7 @@ var portWatchIn = 0;
 function wantsLine(name) {
     var d = PORTS[name];
     if (!d) return name + ' has no wants on file. Every sale counts toward favor here.';
+    if (!d.wants.length) return name + ' wants nothing. It pays for salvage and hydrogen, and sells ' + d.sells.join(' and ') + '.';
     return name + ' serves ' + d.serves + ' and wants ' + d.wants.join(' and ') +
            '. Selling a wanted good earns favor; the rest only earns credits.';
 }
@@ -8393,7 +8407,7 @@ function markPortSeen(name) {
 function watchPorts() {
     if (mode !== 'sector' || demo) return;
     targets.forEach(function (t) {
-        if (t.poiType === 'station' && PORTS[t.name] && len(sub(t.pos, ship.pos)) <= stationRangeFor('comm', t.name)) {
+        if (isHailable(t) && PORTS[t.name] && len(sub(t.pos, ship.pos)) <= stationRangeFor('comm', t.name)) {
             markPortSeen(t.name);
         }
     });
@@ -8402,7 +8416,8 @@ function watchPorts() {
 function priceLineFor(name, cat) {
     var w = marketWord(name, cat);
     return capFirst(cat) + '. Pays ' + fmtPrice(sellUnitPrice(name, cat)) + ' a unit, ' + w +
-           (portWants(name, cat) ? '. Wanted.' : '.');
+           (portWants(name, cat) ? '. Wanted.' : '.') +
+           (portSells(name, cat) ? ' Sells at ' + fmtPrice(buyUnitPrice(name, cat)) + '.' : '');
 }
 function agoText(t) {
     var m = Math.floor((profile.clock - t) / 60);
@@ -8411,7 +8426,7 @@ function agoText(t) {
 
 function buildPriceLines(focusName) {
     var lines = [];
-    var stationRows = quadrantRows().filter(function (r) { return r.poiType === 'station' && PORTS[r.name]; });
+    var stationRows = quadrantRows().filter(function (r) { return (r.poiType === 'station' || r.poiType === 'planet') && PORTS[r.name]; });
     if (!stationRows.length) {
         lines.push('Prices are not posted here: this quadrant\'s stations pay flat rates, and every sale counts toward favor. Markets, with prices that differ port to port and wants, begin in Q2.');
         PORT_CATEGORIES.forEach(function (c) {
@@ -8428,7 +8443,8 @@ function buildPriceLines(focusName) {
             live = !!(t && len(sub(t.pos, ship.pos)) <= stationRangeFor('comm', r.name));
         }
         if (live) {
-            lines.push(r.name + ', in range. Serves ' + PORTS[r.name].serves + '. Wants ' + PORTS[r.name].wants.join(' and ') + '.');
+            lines.push(r.name + ', in range.' + (PORTS[r.name].serves ? ' Serves ' + PORTS[r.name].serves + '.' : '') +
+                       (PORTS[r.name].wants.length ? ' Wants ' + PORTS[r.name].wants.join(' and ') + '.' : ' Wants nothing.'));
             PORT_CATEGORIES.forEach(function (c) { lines.push(priceLineFor(r.name, c)); });
             return;
         }
@@ -8437,7 +8453,7 @@ function buildPriceLines(focusName) {
         var odd = PORT_CATEGORIES.filter(function (c) { return seen.words[c] !== 'normal'; })
                                  .map(function (c) { return c + ' ' + seen.words[c]; });
         lines.push(r.name + ', ' + agoText(seen.t) + ': ' + (odd.length ? odd.join(', ') : 'ordinary prices') +
-                   '. Wants ' + seen.wants.join(' and ') + '.');
+                   '. ' + (seen.wants.length ? 'Wants ' + seen.wants.join(' and ') : 'Wants nothing') + '.');
     });
     return lines;
 }
@@ -8677,7 +8693,8 @@ function dockAtStation(poi, extra) {
     var approachDir = norm(sub(ship.pos, poi.pos));
     ship.vel = v3(0, 0, 0);
     SIM.cues.play('dock_clunk');
-    docked = { poi: poi, approachDir: approachDir };
+    var isPlanetDock = isPlanetPort(poi);   // SPEC 3.19: landing on a planet
+    docked = { poi: poi, approachDir: approachDir, kind: isPlanetDock ? 'planet' : 'station' };
     stationIdx = 0;
     // ideas6: docked is its own place. The lock tick and tone stop, every
     // beacon outside goes quiet (updateTargeting can't do it — simTick is
@@ -8685,7 +8702,10 @@ function dockAtStation(poi, extra) {
     // the music bus. undock() reverses all three.
     locked = false; stopLockTone();
     applyBeaconMutes();
-    if (SIM.audio.ctx) SIM.audio.playMusic('station_interior1', { vol: CFG.stationAmbientVol, fadeS: 1 });
+    if (SIM.audio.ctx) {
+        if (isPlanetDock) { SIM.audio.stopMusic(1); startPlanetWind(); }
+        else SIM.audio.playMusic('station_interior1', { vol: CFG.stationAmbientVol, fadeS: 1 });
+    }
     var repaired = hull < CFG.shipHull, rearmed = missiles < CFG.missileMax,
         restocked = chaff < CFG.chaffMax, refueled = warpCharge < CFG.warpTankMax,
         massRefueled = rcs < CFG.rcsMax, systemsFixed = brokenSystemIds().length > 0;
@@ -8710,7 +8730,9 @@ function dockAtStation(poi, extra) {
     } else {
         hull = CFG.shipHull;
     }
-    missiles = CFG.missileMax; chaff = CFG.chaffMax; autoTargetCharges = CFG.autoTargetCharges;
+    // SPEC 3.19: a planet has no armory — missiles, decoys and auto-target are NOT restocked there.
+    if (!isPlanetDock) { missiles = CFG.missileMax; chaff = CFG.chaffMax; autoTargetCharges = CFG.autoTargetCharges; }
+    else { rearmed = false; restocked = false; }
     refillWarp(); refillRcs(); repairAllSystems();
     var service = billLine +
                   (rearmed ? 'Missiles rearmed to ' + CFG.missileMax + '. ' : '') +
@@ -8784,7 +8806,7 @@ function dockAtStation(poi, extra) {
         say(extra + greeting + 'Docked at ' + poi.name + '. The derelict is home. Distress call complete! ' +
             CFG.distressCredits + ' credits paid. ' + service + stationMenuIntro());
     } else {
-        say(extra + greeting + 'Docked at ' + poi.name + '. ' + service +
+        say(extra + greeting + (isPlanetDock ? 'Landed on ' : 'Docked at ') + poi.name + '. ' + service +
             (demo && !demo.delivered
                 ? 'The delivery needs ' + CFG.demoOreGoal + ' ore. Your hold reads ' + ore + '.'
                 : (contract && !contract.delivered
@@ -8953,12 +8975,72 @@ function currentPortName() {
 var PORT_CATEGORIES = ['ore', 'salvage', 'alloy', 'hydrogen', 'biomass'];
 var PORTS = {
     'Station Quay':   { kind: 'station', serves: 'Planet C',
-                        wants: ['biomass'],
+                        wants: ['biomass'], sells: [],
                         bias: { ore: 0.3, salvage: 0, alloy: 0, hydrogen: -0.2, biomass: 0.4 } },
     'Station Mercer': { kind: 'station', serves: 'Gate Left',
-                        wants: ['hydrogen'],
-                        bias: { ore: -0.2, salvage: 0, alloy: -0.3, hydrogen: 0.4, biomass: 0 } }
+                        wants: ['hydrogen'], sells: [],
+                        bias: { ore: -0.2, salvage: 0, alloy: -0.3, hydrogen: 0.4, biomass: 0 } },
+    // SPEC 3.19: planets pay for salvage and hydrogen, little for ore, and
+    // SELL biomass (the planet-to-orbit run). They want nothing themselves.
+    'Planet C':       { kind: 'planet', serves: null, wants: [], sells: ['biomass'],
+                        bias: { ore: -0.3, salvage: 0.4, alloy: 0, hydrogen: 0.4, biomass: -0.3 } },
+    'Planet D':       { kind: 'planet', serves: null, wants: [], sells: ['biomass'],
+                        bias: { ore: -0.3, salvage: 0.4, alloy: 0, hydrogen: 0.4, biomass: -0.4 } }
 };
+function isPlanetPort(t) { return !!(t && t.poiType === 'planet' && PORTS[t.name]); }
+// A POI a pilot can hail: every station, and a planet that has a market.
+function isHailable(t) { return !!(t && (t.poiType === 'station' || isPlanetPort(t))); }
+function portIsPlanet(name) { return !!(PORTS[name] && PORTS[name].kind === 'planet'); }
+function poiHullRadius(t) { return isPlanetPort(t) ? CFG.planetHullRadius : CFG.stationHullRadius; }
+function portSells(name, cat) { var d = PORTS[name]; return !!(d && d.sells && d.sells.indexOf(cat) >= 0); }
+function cargoWeightOf(cat) {
+    return cat === 'ore' ? CFG.cargoWeightOre : cat === 'alloy' ? CFG.cargoWeightAlloy
+         : cat === 'hydrogen' ? CFG.cargoWeightHydrogen : cat === 'biomass' ? CFG.cargoWeightBiomass : 0;
+}
+// What the port charges when the pilot buys (3.20's spread: always above what it pays).
+function buyUnitPrice(name, cat) { return sellUnitPrice(name, cat) * CFG.buySpread; }
+function buyPlan(name, cat) {
+    var price = buyUnitPrice(name, cat);
+    var byCredits = Math.floor(profile.credits / price + 1e-9);
+    var w = cargoWeightOf(cat);
+    var byRoom = w > 0 ? Math.floor(cargoRoom() / w + 1e-9) : Infinity;
+    var units = Math.max(0, Math.min(byCredits, byRoom));
+    return { price: price, units: units, cost: Math.ceil(units * price - 1e-9),
+             limit: units >= byCredits && units < byRoom ? 'credits' : (units >= byRoom && byRoom < byCredits ? 'hold' : null) };
+}
+function buyDescFor(cat, poi) {
+    var name = poi && poi.name, pl = buyPlan(name, cat);
+    var line = 'Buy ' + cat + ' at ' + fmtPrice(pl.price) + ' a unit. ';
+    if (pl.units > 0) return line + 'You can buy ' + pl.units + ' for ' + pl.cost + ' credits' +
+                             (pl.limit === 'hold' ? ', filling the hold' : '') + '.';
+    return line + (cargoRoom() < cargoWeightOf(cat) ? 'Hold full.' : 'Not enough credits.');
+}
+function makeBuyItem(cat, getPoi) {
+    return {
+        label: 'Buy ' + cat,
+        desc: function () { return buyDescFor(cat, getPoi()); },
+        ready: function () {
+            var pl = buyPlan(getPoi().name, cat);
+            if (pl.units <= 0) {
+                SIM.cues.play('refusal_dud');
+                say(cargoRoom() < cargoWeightOf(cat) ? 'Hold full. Sell, or buy no more.' : 'Not enough credits for any.');
+                return false;
+            }
+            return true;
+        },
+        run: function () { buyCategory(cat, getPoi()); }
+    };
+}
+function buyCategory(cat, poi) {
+    var pl = buyPlan(poi.name, cat);
+    if (pl.units <= 0) return;
+    profile.credits -= pl.cost;
+    profile.resources[cat] = (profile.resources[cat] || 0) + pl.units;
+    touchStationVisit(poi.name);
+    saveProfile();
+    say('Bought ' + pl.units + ' ' + cat + ' for ' + pl.cost + ' credits, ' + fmtPrice(pl.price) + ' a unit. Hold ' +
+        cargoUsed() + ' of ' + CFG.cargoMax + '. Credits left ' + profile.credits + '.');
+}
 function basePrice(cat) {
     return cat === 'ore' ? 1 / CFG.oreCreditRate
          : cat === 'salvage' ? CFG.salvageCredit
@@ -9018,6 +9100,7 @@ var STATION_ITEMS = [
     makeSellItem('salvage', function () { return docked.poi; }),
     makeSellItem('alloy', function () { return docked.poi; }),
     makeSellItem('hydrogen', function () { return docked.poi; }),
+    makeSellItem('biomass', function () { return docked.poi; }),
     PRICES_ITEM,
     { label: 'Modules',
       desc: function () {
@@ -9390,6 +9473,7 @@ var TRANSPORTER_ITEMS = [
     makeSellItem('salvage', function () { return hailMenu.poi; }),
     makeSellItem('alloy', function () { return hailMenu.poi; }),
     makeSellItem('hydrogen', function () { return hailMenu.poi; }),
+    makeSellItem('biomass', function () { return hailMenu.poi; }),
     PRICES_ITEM,
     { label: 'Buy reaction mass',
       desc: function () {
@@ -9421,7 +9505,10 @@ var TRANSPORTER_ITEMS = [
 ];
 
 // Which item list hailMenuKey/hailItemText are currently browsing.
-function activeHailItems() { return hailMenu.tier === 'transporter' ? TRANSPORTER_ITEMS : COMM_ITEMS; }
+function activeHailItems() {
+    var pl = hailMenu.poi && portIsPlanet(hailMenu.poi.name);
+    return hailMenu.tier === 'transporter' ? (pl ? PLANET_TRANSPORTER_ITEMS : TRANSPORTER_ITEMS) : (pl ? PLANET_COMM_ITEMS : COMM_ITEMS);
+}
 
 // ---- Missions submenu (SPEC 2.17) ------------------------------------------
 // Same nested-submenu shape as the station menu's Modules list: COMM_ITEMS'
@@ -9695,11 +9782,73 @@ function hailMenuKey(lname) {
     }
 }
 
+// ---- the planet menu (SPEC 3.19) --------------------------------------------
+// Landed: sell and buy at the planet's own prices, no modules, no armory.
+// Repairs and the reaction-mass refill came free on landing (dockAtStation).
+var planetWind = null;   // SPEC 3.19: a synthesized bed until a recording exists
+function startPlanetWind() {
+    var A = SIM.audio;
+    if (!A.ctx || !A.noiseBuf || !A.musicBus || planetWind) return;
+    var src = A.ctx.createBufferSource(); src.buffer = A.noiseBuf; src.loop = true;
+    var lp = A.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 0.7;
+    var lfo = A.ctx.createOscillator(); lfo.frequency.value = 0.12;
+    var depth = A.ctx.createGain(); depth.gain.value = 160;
+    lfo.connect(depth); depth.connect(lp.frequency);
+    var g = A.ctx.createGain(); g.gain.value = 0;
+    src.connect(lp); lp.connect(g); g.connect(A.musicBus);
+    g.gain.setTargetAtTime(CFG.stationAmbientVol * 1.5, A.ctx.currentTime, 0.5);
+    src.start(); lfo.start();
+    planetWind = { src: src, lfo: lfo, g: g };
+}
+function stopPlanetWind() {
+    if (!planetWind) return;
+    var w = planetWind; planetWind = null;
+    var A = SIM.audio;
+    try {
+        w.g.gain.setTargetAtTime(0, A.ctx.currentTime, 0.25);
+        setTimeout(function () { try { w.src.stop(); w.lfo.stop(); } catch (e) {} }, 1500);
+    } catch (e) {}
+}
+function planetPoiGetter() { return docked ? docked.poi : hailMenu.poi; }
+var BUY_RCS_ITEM = null;
+TRANSPORTER_ITEMS.forEach(function (it) { if (it.label === 'Buy reaction mass') BUY_RCS_ITEM = it; });
+var PLANET_ITEMS = [
+    makeSellItem('ore', function () { return docked.poi; }),
+    makeSellItem('salvage', function () { return docked.poi; }),
+    makeSellItem('alloy', function () { return docked.poi; }),
+    makeSellItem('hydrogen', function () { return docked.poi; }),
+    makeSellItem('biomass', function () { return docked.poi; }),
+    makeBuyItem('biomass', function () { return docked.poi; }),
+    PRICES_ITEM,
+    { label: 'Launch', desc: 'Lift off, clear of the planet.', run: function () { undock(); } }
+];
+var PLANET_TRANSPORTER_ITEMS = [
+    makeSellItem('ore', function () { return hailMenu.poi; }),
+    makeSellItem('salvage', function () { return hailMenu.poi; }),
+    makeSellItem('alloy', function () { return hailMenu.poi; }),
+    makeSellItem('hydrogen', function () { return hailMenu.poi; }),
+    makeSellItem('biomass', function () { return hailMenu.poi; }),
+    makeBuyItem('biomass', function () { return hailMenu.poi; }),
+    BUY_RCS_ITEM,
+    PRICES_ITEM,
+    DONATE_ORE_ITEM,
+    { label: 'Close', desc: 'Break off the hail.', run: function () { closeHailMenu(); } }
+];
+var PLANET_COMM_ITEMS = [
+    PRICES_ITEM,
+    { label: 'Wants',
+      desc: function () { return wantsLine(hailMenu.poi.name); },
+      run: function () { say(wantsLine(hailMenu.poi.name)); } },
+    DONATE_ORE_ITEM,
+    { label: 'Close', desc: 'Break off the hail.', run: function () { closeHailMenu(); } }
+];
+function activeStationItems() { return docked && docked.kind === 'planet' ? PLANET_ITEMS : STATION_ITEMS; }
+
 function stationMenuIntro() {
-    return 'Station menu. Use up and down arrows to navigate and Enter to select. ' + stationItemText();
+    return (docked && docked.kind === 'planet' ? 'Planet menu. ' : 'Station menu. ') + 'Use up and down arrows to navigate and Enter to select. ' + stationItemText();
 }
 function stationItemText() {
-    var it = STATION_ITEMS[stationIdx];
+    var it = activeStationItems()[stationIdx];
     return itemLabel(it) + '. ' + itemDesc(it);
 }
 
@@ -9871,8 +10020,9 @@ var GATE_RULES = {
 // Honored +50%), so the bonus only applies where it's actually been
 // earned, not everywhere. kind: 'comm' | 'transporter' | 'dock'.
 function stationRangeFor(kind, poiName) {
-    var base = kind === 'dock' ? CFG.stationDockRange :
-               kind === 'transporter' ? CFG.stationTransporterRange : CFG.stationCommRange;
+    var base = portIsPlanet(poiName)
+        ? (kind === 'dock' ? CFG.planetLandRange : kind === 'transporter' ? CFG.planetTransporterRange : CFG.planetCommRange)
+        : (kind === 'dock' ? CFG.stationDockRange : kind === 'transporter' ? CFG.stationTransporterRange : CFG.stationCommRange);
     if (demo) return base;
     var bonus = CFG.favorRangeBonus[favorTier(favorOf(poiName))] || 0;
     return base * (1 + bonus);
@@ -9905,8 +10055,9 @@ function touchStationVisit(poiName) {
 // auto-thrust, and the range band are reset here too; the yaw bug that
 // actually caused Brian's "couldn't move after undocking" is fixed below.
 function undock() {
-    var poi = docked.poi, dir = docked.approachDir;
+    var poi = docked.poi, dir = docked.approachDir, wasPlanet = docked.kind === 'planet';
     docked = null;
+    if (wasPlanet) stopPlanetWind();
     stationSubmenu = null;
     keysDown = {}; autoThrust = false;
     ship.pos = add(poi.pos, scale(dir, CFG.undockDist));
@@ -9920,8 +10071,8 @@ function undock() {
     ship.yaw = Math.atan2(dir.x, -dir.z); ship.pitch = 0;
     poi.rangeBand = 0;          // outside comm range now; no crossing cue for the departure itself
     startSpaceAmbient();   // SPEC 3.67: replaces the docked interior loop, crossfading out
-    say('Undocked. ' + CFG.undockDist + ' out from ' + poi.name + ', facing away. The drive won\'t spool within ' +
-        CFG.warpInhibitDist + ' of the station — thrust clear first.');
+    say((wasPlanet ? 'Launched. ' : 'Undocked. ') + CFG.undockDist + ' out from ' + poi.name + ', facing away. The drive won\'t spool within ' +
+        CFG.warpInhibitDist + ' of the ' + (wasPlanet ? 'planet' : 'station') + ' — thrust clear first.');
 }
 
 // ---- station range cues (ideas6, three bands as of SPEC 3.23) --------------
@@ -9939,7 +10090,7 @@ function stationRangeBand(d, poiName) {
 }
 function updateStationRanges() {
     targets.forEach(function (t) {
-        if (!t.alive || t.kind !== 'poi' || t.poiType !== 'station') return;
+        if (!t.alive || t.kind !== 'poi' || !isHailable(t)) return;
         var band = stationRangeBand(len(sub(t.pos, ship.pos)), t.name);
         if (t.rangeBand === undefined) { t.rangeBand = band; return; }
         if (band === t.rangeBand) return;
@@ -9948,7 +10099,7 @@ function updateStationRanges() {
         if (band > was) {
             if (band === 3) {
                 SIM.cues.play('dock_range');
-                say('Docking range. C docks at ' + t.name + '.');
+                say(isPlanetPort(t) ? 'Landing range. C lands on ' + t.name + '.' : 'Docking range. C docks at ' + t.name + '.');
             } else if (band === 2) {
                 SIM.cues.play('transporter_range');
                 say('Transporter range. C hails the transporter at ' + t.name + '.');
@@ -9958,7 +10109,7 @@ function updateStationRanges() {
             }
         } else {
             SIM.cues.play('range_lost');
-            say(band === 2 ? 'Out of docking range. Still in transporter range.'
+            say(band === 2 ? 'Out of ' + (isPlanetPort(t) ? 'landing' : 'docking') + ' range. Still in transporter range.'
               : band === 1 ? 'Out of transporter range. Still in comms range.'
                             : 'Out of comms range.');
         }
@@ -9968,12 +10119,13 @@ function updateStationRanges() {
 function stationMenuKey(lname) {
     if (stationSubmenu === 'modules') { moduleKey(lname); return; }
     if (stationSubmenu === 'lasers') { laserShopKey(lname); return; }
-    var n = STATION_ITEMS.length;
+    var items = activeStationItems(), n = items.length;
     if (lname === 'escape' || lname === 'x') { undock(); return; }
     if (lname === 'arrowdown') { menuClick(); stationIdx = (stationIdx + 1) % n; say(stationItemText()); }
     else if (lname === 'arrowup') { menuClick(); stationIdx = (stationIdx - 1 + n) % n; say(stationItemText()); }
     else if (lname === 'enter' || lname === 'arrowright' || lname === 'arrowleft') {
-        var item = STATION_ITEMS[stationIdx];
+        var item = items[stationIdx];
+        if (item.ready && !item.ready()) return;
         if (item.adjust) {
             if (lname !== 'enter') { menuClick(); item.adjust(lname === 'arrowright' ? 1 : -1); }
             say(stationItemText());
@@ -9988,7 +10140,7 @@ function stationMenuKey(lname) {
         speakTotals();
     } else {
         SIM.audio.blip(220, 80, 0.1);
-        say('Up and down arrows browse the station menu, Enter selects, Escape undocks. ' + itemLabel(STATION_ITEMS[stationIdx]) + '.');
+        say('Up and down arrows browse the ' + (docked.kind === 'planet' ? 'planet' : 'station') + ' menu, Enter selects, Escape ' + (docked.kind === 'planet' ? 'launches' : 'undocks') + '. ' + itemLabel(items[stationIdx]) + '.');
     }
 }
 
@@ -10006,12 +10158,12 @@ function updateCollisions(spd) {
     for (var i = 0; i < targets.length; i++) {
         var t = targets[i];
         if (!t.alive || t.kind !== 'poi' || (t.poiType !== 'station' && t.poiType !== 'planet')) continue;
-        var rel = sub(ship.pos, t.pos);
-        if (len(rel) > CFG.stationHullRadius) continue;
+        var rel = sub(ship.pos, t.pos), hr = poiHullRadius(t);
+        if (len(rel) > hr) continue;
         var over = spd - CFG.collisionSafeSpeed;
         var dmg = Math.ceil(over * CFG.collisionDmgPerSpeed);
         var dir = len(rel) > 1e-6 ? norm(rel) : v3(0, 0, 1);
-        ship.pos = add(t.pos, scale(dir, CFG.stationHullRadius));
+        ship.pos = add(t.pos, scale(dir, hr));
         ship.vel = v3(0, 0, 0);
         collisionDamage += Math.min(dmg, hull);
         SIM.audio.sfxNoise({ dur: 0.35, vol: 0.45, filter: 'lowpass', freq: 400 });
@@ -10071,8 +10223,8 @@ function blinkKey(dir) {
     targets.forEach(function (t) {
         if (!t.alive || t.kind !== 'poi' || (t.poiType !== 'station' && t.poiType !== 'planet')) return;
         var rel = sub(toPos, t.pos), d = len(rel);
-        if (d < CFG.stationHullRadius) {
-            toPos = add(t.pos, scale(d > 1e-6 ? norm(rel) : v3(0, 0, 1), CFG.stationHullRadius));
+        if (d < poiHullRadius(t)) {
+            toPos = add(t.pos, scale(d > 1e-6 ? norm(rel) : v3(0, 0, 1), poiHullRadius(t)));
             clampedName = t.name;
         }
     });
@@ -10369,7 +10521,7 @@ function callPoi() {
     // which still read the real distance below.
     var commsOpenQuadrantWide = !demo && t.poiType === 'station' &&
         currentQuadrant() && currentQuadrant().openComms;
-    var range = t.poiType === 'station' ? stationRangeFor('comm', t.name)
+    var range = isHailable(t) ? stationRangeFor('comm', t.name)
               : t.poiType === 'gate' ? CFG.gateCommRange : CFG.poiInteract;
     if (d > range && !commsOpenQuadrantWide) {
         say('Too far to call ' + t.name + '. Get within ' + range +
@@ -10389,8 +10541,9 @@ function callPoi() {
         sectorHome = snapshotSector(t);
         newGame('mining');
         say(t.name + ' control: mining rights confirmed. ' + miningIntro() + fieldTypeNote(t));
-    } else if (t.poiType === 'station') {
-        if (docked) { say('Already docked. Escape or X undocks.'); return; }
+    } else if (isHailable(t)) {
+        if (docked) { say('Already ' + (docked.kind === 'planet' ? 'landed' : 'docked') + '. Escape or X ' + (docked.kind === 'planet' ? 'launches' : 'undocks') + '.'); return; }
+        var isPl = isPlanetPort(t);
         // SPEC 3.23: three ranges now, gated by favor tier, not just
         // distance — the innermost range a pilot has physically reached
         // wins, but reaching it doesn't grant it: falling short of the
@@ -10406,11 +10559,11 @@ function callPoi() {
             // again. Checked before favor, since it's the more basic gate.
             var spd = len(ship.vel);
             if (spd > CFG.dockMaxSpeed) {
-                say(t.name + ' control: come to a full stop to dock. Speed ' + Math.round(spd) + '.');
+                say(t.name + ' control: come to a full stop to ' + (isPl ? 'land' : 'dock') + '. Speed ' + Math.round(spd) + '.');
                 return;
             }
             if (favorTierAtLeast(t, 'trusted')) { dockAtStation(t); return; }
-            say(t.name + ' control: docking denied. Earn our trust first — ' +
+            say(t.name + ' control: ' + (isPl ? 'landing' : 'docking') + ' denied. Earn our trust first — ' +
                 capFirst(favorTier(favorOf(t.name))) + ' favor, ' + Math.round(favorOf(t.name)) +
                 ' of ' + CFG.favorTrusted + ' needed.');
             return;
@@ -11308,6 +11461,7 @@ window.__sim = {
                                   mass: shipMass(), ports: (currentQuadrant() && currentQuadrant().ports) || {},
                                   version: profile.version, alloy: profile.resources.alloy,
                                   hydrogen: profile.resources.hydrogen,   // SPEC 3.84: was missing entirely
+                                  biomass: profile.resources.biomass,
                                   cargo: { used: Math.round(cargoUsed() * 100) / 100, max: CFG.cargoMax },   // SPEC 3.14
                                   laserLevels: Object.assign({}, profile.laserLevels),
                                   laserHealth: Object.assign({}, profile.laserHealth) } : null,
@@ -11442,6 +11596,7 @@ window.__sim = {
         if (o && o.missionElapsed !== undefined && mission) mission.elapsed = o.missionElapsed;
         if (o && o.credits !== undefined && profile) profile.credits = o.credits;
         if (o && o.alloy !== undefined && profile) profile.resources.alloy = o.alloy;
+        if (o && o.biomass !== undefined && profile) profile.resources.biomass = o.biomass;
         if (o && o.salvage !== undefined && profile) profile.resources.salvage = o.salvage;
         if (o && o.hydrogen !== undefined && profile) profile.resources.hydrogen = o.hydrogen;   // SPEC 3.79 test hook
         if (o && o.laserHealth && profile) Object.assign(profile.laserHealth, o.laserHealth);
@@ -11603,6 +11758,7 @@ function clearMission() {
     autoThrust = false;
     // (the warp charge itself persists across a sector run)
     docked = null;
+    stopPlanetWind();
     if (SIM.audio.ctx) SIM.audio.stopMusic(0.5);   // the docked interior loop, if one was playing
     // NOTE: ore is NOT reset here — it is the cargo hold, persistent across
     // a whole sector run. The mission menu zeroes it when starting fresh.
