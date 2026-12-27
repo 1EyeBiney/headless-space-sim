@@ -11083,6 +11083,23 @@ window.__sim = {
         // without needing to fly to a rock of the exact size by hand.
         if (o && o.targetPos !== undefined) { var tt = targets[selected]; if (tt) tt.pos = v3(o.targetPos.x, o.targetPos.y, o.targetPos.z); }
         if (o && o.targetSize !== undefined) { var tt2 = targets[selected]; if (tt2 && tt2.kind === 'rock') tt2.size = o.targetSize; }
+        // Test hooks (tests/ harness): turn the selected rock into a mineable
+        // core 150 units dead ahead of the ship (a number sets its ore), or
+        // lay a dust field of a named rock type ('Ice'/'Iron'/'Stone')
+        // 50 units ahead — the two setups that otherwise need a long real
+        // laser burst to reach.
+        if (o && o.makeCore !== undefined) {
+            var tc = targets[selected];
+            if (tc && tc.kind === 'rock') {
+                tc.size = ROCK_SIZES.length - 1; tc.resource = true;
+                tc.oreLeft = typeof o.makeCore === 'number' ? o.makeCore : tc.type.ore;
+                tc.pos = add(ship.pos, scale(shipForward(), 150)); tc.vel = v3(0, 0, 0);
+            }
+        }
+        if (o && o.addDust) {
+            var dtype = ROCK_TYPES.filter(function (r) { return r.name === o.addDust.type; })[0] || ROCK_TYPES[0];
+            addDebris(add(ship.pos, scale(shipForward(), 50)), o.addDust.amount, dtype);
+        }
         // SPEC 3.58 test hook: force a named combat ship's own facing (deg)
         // directly, to engineer the cone-angle geometry without waiting for
         // updateFacing's own turn rate to get there.
@@ -11583,6 +11600,8 @@ function menuSubKey(lname, name) {
         say('Explore mode on. Press any key to hear what it does. F12 or Escape turns it off.');
     } else if (lname === 'tab') {
         say(subItemText(encounterIdx));
+    } else if (lname === 'y') {
+        speakTotals();   // SPEC 3.51: Y answers in every menu (found by the test harness)
     } else if (lname.length === 1 && /[a-z]/.test(lname)) {
         var next = menuLetterJump(menuSub, encounterIdx, lname);
         if (next >= 0) { menuClick(); encounterIdx = next; say(subItemText(encounterIdx)); }
@@ -11632,6 +11651,8 @@ function menuKey(lname, name) {
         say('Explore mode on. Press any key to hear what it does. F12 or Escape turns it off.');
     } else if (lname === 'tab') {
         say(menuItemText(menuIdx));
+    } else if (lname === 'y') {
+        speakTotals();   // SPEC 3.51: Y answers in every menu (found by the test harness)
     } else if (lname.length === 1 && /[a-z]/.test(lname)) {
         var next = menuLetterJump(items, menuIdx, lname);
         if (next >= 0) { menuClick(); menuIdx = next; say(menuItemText(menuIdx)); }
