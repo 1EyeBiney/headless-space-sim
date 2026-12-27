@@ -409,6 +409,22 @@ var CFG_DEFAULTS = {
     orderMult: 1.5,
     orderDeadlineMin: 40,
     orderQty: { ore: 3000, salvage: 20, alloy: 40, hydrogen: 15, biomass: 100 },
+    // SPEC 3.23b: the planet grid — what a pilot owns on a planet, and what it makes.
+    tileRate: { agriculture: 60, economic: 120 },     // per play-hour at level 1 (biomass / credits)
+    tileRefineOre: 1000,                              // an industry tile refines up to this much ore an hour at level 1...
+    tileOrePerAlloy: 50,                              // ...at this many ore per alloy
+    tileLevelMult: 1.6,                               // output x this per level above 1 (built-from-empty tiles)
+    tileLevelMax: 5,
+    tileLevelCostMult: 1.8,
+    tileBuildMin: [0, 5, 10, 20, 40, 80],             // play-minutes to finish building level N
+    tileCost: { agriculture: { credits: 400, ore: 1000 }, industry: { credits: 600, ore: 2000, alloy: 2 }, economic: { credits: 800, alloy: 3 } },
+    tileFeedCap: 4000,                                // ore an industry tile holds at once, per level
+    tileAdjBonus: 0.15,                               // per qualifying neighbour on an edge
+    shareStep: 0.1, shareCap: 0.5, shareCostPerLevel: 500, shareSellback: 0.6,
+    bayCap: [200, 400, 700, 1100, 1600],              // per resource, by planet level 1..5
+    spoilAfterH: 2, spoilRatePerH: 0.25,              // a full, unvisited bay of a perishable rots after this
+    shipEveryMin: 60,                                 // an invested planet ships its biomass to its station this often
+    econPriceBonus: 0.03,                             // the planet pays this much more per economic tile level
     buySpread: 1.25,          // SPEC 3.20: a port sells at its pay price x this, so a same-port round trip always loses
     biomassCredit: 15,
     priceHighAt: 1.1,
@@ -926,6 +942,7 @@ function defaultProfile() {
              clock: 0, missionCooldownUntil: { escort: 0, defend: 0, contract: 0, distress: 0 },
              quadrants: {}, quadrantId: 'home',
              orders: [],   // SPEC 3.20b: open contracts with collateral
+             planets: {},  // SPEC 3.23b: the pilot's tiles on each planet
 
              boards: boards };
 }
@@ -999,6 +1016,7 @@ function loadProfile() {
     if (!profile.quadrants || typeof profile.quadrants !== 'object') profile.quadrants = {};
     if (typeof profile.quadrantId !== 'string') profile.quadrantId = 'home';
     if (!Array.isArray(profile.orders)) profile.orders = [];   // SPEC 3.20b
+    if (!profile.planets || typeof profile.planets !== 'object') profile.planets = {};   // SPEC 3.23b
     // v4 -> v5 (SPEC 3.28): the timed contract's own run log — a plain
     // backfill, same shape as `runs`' own guard above.
     if (!Array.isArray(profile.contractRuns)) profile.contractRuns = [];
@@ -3204,6 +3222,7 @@ var HELP_SECTIONS = [
         function () { return 'In Q2 a planet is a port too, at planet scale: C within ' + CFG.planetCommRange + ' hails it, within ' + CFG.planetTransporterRange + ' with Known favor opens its transporter, and within ' + CFG.planetLandRange + ' at a full stop with Trusted favor lands you. Landed, you sell and buy at the planet\'s own prices, repairs and reaction mass are free, the warp tank refills, and Launch lifts you clear. There is no armory and no shipyard: missiles, decoys and modules wait at a station. A planet pays well for salvage and hydrogen, little for ore, and SELLS biomass, weighing ' + CFG.cargoWeightBiomass + ' a unit in the hold. The station that serves the planet wants that biomass: carry it up and sell it for credits and a great deal of favor. The planet\'s hull is bigger too, so a fast approach costs hull.'; },
         function () { return 'Prices move with what you do. Selling a lot of one good at a port pushes its price down for that good — the Sell line names what the whole lot will actually fetch, as an average a unit — and buying a good raises it; time pulls both back toward the resting price, about ten minutes to undo a heavy sale. A good the port wants saturates at half the rate. Allied standing pays ten percent more and sells ten percent cheaper. In Q2 every port also sells: Buy lines name the price, which is always above what the same port pays for the same good, so a round trip in one place loses and the profit is in the difference between ports. Enter buys as many as your credits and your hold allow. Hydrogen is sold only at the station that serves the gate.'; },
         function () { return 'A Q2 station that wants a good will offer a contract for it: Contracts on the hail menu. Deliver the stated amount within forty play minutes and it pays one and a half times the price on the day you accepted, plus favor as a wanted sale. Fail, and the collateral — one fitted module, the cheapest nothing else depends on — is repossessed and favor falls; you buy the module again at a shipyard. One contract per port. F4 lists open contracts and the time left. A tug does not pause the clock. Delivering is just selling the good at that port.'; },
+        function () { return 'Landed on a Q2 planet, the first line of the planet menu is its grid: nine tiles, three by three. Arrows move one tile and read it — kind, level, whether it is yours or the planet\'s, what it makes an hour, and what the next level costs. Enter opens a tile: invest ten percent at a time in a tile the planet built, up to half, or build agriculture, industry or economic on empty ground, which is yours outright and grows faster at height. A level-up costs resources and then a timer of play minutes: invest, fly off, it is done when you return. Industry is a refinery — Feed ore, and it turns it into alloy. Agriculture beside industry, economic beside agriculture, and industry beside economic each add fifteen percent to the second. Output collects in the planet\'s holding bay, which fills and stops, and a full bay left alone rots its biomass. An invested planet also ships its biomass to the station that serves it each hour, for favor; Shipping on the planet menu turns that off. F7 reads everything you hold, with what is ready to collect first; H jumps headings.'; },
         function () { return 'F4 is the prices screen. Q1\'s two stations pay flat rates and have no market; from Q2 on, each station pays its own price per category — ore, salvage, alloy, hydrogen, biomass — spoken as a price a unit and the word high, normal, or low, with Wanted on what it wants. Selling a wanted good earns favor; selling anything else earns only credits. In comms range F4 reads that port live; every other port reads as last seen, dated in play minutes. Prices and Wants are also on the hail menus.'; },
         'The station menu sells your ore for credits, offers modules to fit to your ship, and undocks you. Up and down arrows browse it, Enter selects, Escape undocks from anywhere in the menu.',
         'Every module has a real effect, a price in credits, and a mass cost — no friction in space, so a heavier ship turns and thrusts a little slower for every module it carries. Fitted modules stay with you across sessions.',
@@ -3297,6 +3316,7 @@ var KEY_DESCRIPTIONS = {
     '3': 'Select laser slot 3.', '4': 'Select laser slot 4.',
     '5': 'Select laser slot 5.', '6': 'Select laser slot 6.',
     f2: 'Ship status: the full reference, one heading per system — hull, shields, lasers, missiles, decoys, warp, reaction mass, thrusters, extractor, vacuum, sensor, repair crew, systems, cargo, modules. Arrows read line by line, H jumps between headings, a letter jumps to one, left and right cycle a laser slot\'s level right there and re-read it with the new numbers, Escape closes it.',
+    f7: 'Holdings: what you own on planets, what is ready to collect, and what it makes per play-hour. H jumps between headings, arrows read line by line, Escape closes it.',
     f4: 'Prices: what a station pays for ore, salvage, alloy, hydrogen, and biomass, and what it wants. In comms range of a market it reads live; every other port reads as last seen, dated in play minutes. Arrows read it line by line, Escape closes it.',
     f3: 'Resources: ore, salvage, alloy, reaction mass, warp charge, hydrogen, credits, missiles, and decoys, each with what it is for. Arrows read it line by line, Escape closes it.',
     f: function () { return mode === 'turret' ? 'Fire a missile in the selected turret zone — a guaranteed clear, no cooldown, from a small shared magazine.' : 'Fire a homing missile. Needs the selected target inside your missile zone, and kept there for the whole flight. You carry ' + CFG.missileMax + '.'; },
@@ -8605,6 +8625,402 @@ function orderSaleQuote(name, cat, n) {
     return { order: o, contractPay: contractPay, restN: restN, rest: rest, value: contractPay + rest.value };
 }
 
+// ---- the planet grid (SPEC 3.23b) --------------------------------------------
+// Q2's planets are 3x3 grids of tiles. Some are built by the planet itself
+// (buy into them: share x output); the rest are empty (build them: yours
+// outright, and they out-grow a share at height). Output lands in the
+// planet's holding bay, which fills and stops; a full bay of a perishable
+// rots if left. The state is lazy: `tickPlanet` replays elapsed game minutes
+// whenever something reads it, so nothing runs while the pilot is away
+// except by arithmetic.
+var TILE_NAMES = { agriculture: 'agriculture', industry: 'industry', economic: 'economic' };
+var PLANETS = {
+    // layout[i] for tile i = row*3 + col; null is empty ground.
+    'Planet C': { layout: [null, { kind: 'agriculture', level: 2 }, null,
+                           null, null, { kind: 'industry', level: 1 },
+                           null, null, null] },
+    'Planet D': { layout: [null, null, null,
+                           { kind: 'economic', level: 2 }, null, null,
+                           null, { kind: 'agriculture', level: 1 }, null] }
+};
+function planetState(name) {
+    if (!PLANETS[name]) return null;
+    if (!profile.planets[name]) {
+        var tiles = PLANETS[name].layout.map(function (t) {
+            return t ? { kind: t.kind, level: t.level, npc: true, share: 0, paid: 0, doneAt: null, target: 0, feed: 0 }
+                     : { kind: null, level: 0, npc: false, share: 0, paid: 0, doneAt: null, target: 0, feed: 0 };
+        });
+        profile.planets[name] = { tiles: tiles, bay: { biomass: 0, alloy: 0, credits: 0 }, lastTick: profile.clock,
+                                  fullSince: null, shipT: 0, ship: true, touched: false };
+    }
+    return profile.planets[name];
+}
+function tileNeighbours(i) {
+    var r = Math.floor(i / 3), c = i % 3, out = [];
+    if (r > 0) out.push(i - 3); if (r < 2) out.push(i + 3);
+    if (c > 0) out.push(i - 1); if (c < 2) out.push(i + 1);
+    return out;
+}
+var FEEDS = { industry: 'agriculture', agriculture: 'economic', economic: 'industry' };   // who boosts whom
+function tileAdj(ps, i) {
+    var t = ps.tiles[i], feeder = FEEDS[t.kind], n = 0;
+    if (!feeder) return 0;
+    tileNeighbours(i).forEach(function (j) { var u = ps.tiles[j]; if (u.kind === feeder && u.level >= 1) n++; });
+    return n * CFG.tileAdjBonus;
+}
+function tileMine(t) { return !t.npc && t.kind; }
+function tileFactor(t) { return t.npc ? t.share : 1; }
+function planetLevel(ps) {
+    var n = 1;
+    ps.tiles.forEach(function (t) { if (tileMine(t) && t.level >= 3) n++; });
+    return Math.min(5, n);
+}
+function bayCapOf(ps) { return CFG.bayCap[planetLevel(ps) - 1]; }
+// Per play-hour, what one tile puts in the pilot's bay (ore a mine-built refinery would eat is separate).
+function tileHourly(ps, i) {
+    var t = ps.tiles[i], out = { biomass: 0, alloy: 0, credits: 0 };
+    if (!t.kind || t.level < 1 || tileFactor(t) <= 0) return out;
+    var mult = Math.pow(CFG.tileLevelMult, t.level - 1) * (1 + tileAdj(ps, i)) * tileFactor(t);
+    if (t.kind === 'agriculture') out.biomass = CFG.tileRate.agriculture * mult;
+    else if (t.kind === 'economic') out.credits = CFG.tileRate.economic * mult;
+    else if (t.kind === 'industry') out.alloy = CFG.tileRefineOre * mult / CFG.tileOrePerAlloy;
+    return out;
+}
+function planetEconMult(name) {
+    if (!profile || !profile.planets || !PLANETS[name]) return 1;
+    var ps = planetState(name), lv = 0;
+    ps.tiles.forEach(function (t) { if (t.kind === 'economic') lv += t.level; });
+    return 1 + CFG.econPriceBonus * lv;
+}
+function servingStationOf(planet) {
+    var found = null;
+    Object.keys(PORTS).forEach(function (n) { if (PORTS[n].kind === 'station' && PORTS[n].serves === planet) found = n; });
+    return found;
+}
+// Favor and a real interaction at a port in a quadrant the pilot may not be in.
+function bumpFavorIn(quad, stationName, delta) {
+    var qd = profile.quadrants[quad];
+    if (!qd) return;
+    var port = ensurePort(qd, stationName);
+    touchPort(port);
+    port.favor = clamp(port.favor + delta, favorFloor(port), 100);
+    if (port.favor > port.peakFavor) port.peakFavor = port.favor;
+}
+function invested(ps) { return ps.tiles.some(function (t) { return t.share > 0 || tileMine(t); }); }
+
+function tickPlanet(name) {
+    var ps = planetState(name);
+    if (!ps) return;
+    var now = profile.clock, guard = 0;
+    while (ps.lastTick + 60 <= now && guard++ < 1500) {
+        ps.lastTick += 60;
+        var t0 = ps.lastTick, dtH = 60 / 3600, cap = bayCapOf(ps);
+        // finished builds
+        ps.tiles.forEach(function (t) {
+            if (t.doneAt !== null && t.doneAt <= t0) { t.level = t.target; t.doneAt = null; }
+        });
+        // production
+        ps.tiles.forEach(function (t, i) {
+            if (!t.kind || t.level < 1) return;
+            if (t.kind === 'industry' && tileMine(t)) {
+                var mult = Math.pow(CFG.tileLevelMult, t.level - 1) * (1 + tileAdj(ps, i));
+                var eat = Math.min(t.feed, CFG.tileRefineOre * mult * dtH);
+                t.feed -= eat;
+                ps.bay.alloy += eat / CFG.tileOrePerAlloy;
+                return;
+            }
+            var h = tileHourly(ps, i);
+            ps.bay.biomass += h.biomass * dtH; ps.bay.alloy += h.alloy * dtH; ps.bay.credits += h.credits * dtH;
+        });
+        ps.bay.biomass = Math.min(ps.bay.biomass, cap); ps.bay.alloy = Math.min(ps.bay.alloy, cap);
+        // spoilage: a full bay left alone rots (perishables only)
+        if (ps.bay.biomass >= cap - 1e-9 && ps.fullSince === null) ps.fullSince = t0;
+        if (ps.fullSince !== null) {
+            var pastH = (t0 - ps.fullSince) / 3600 - CFG.spoilAfterH;
+            if (pastH > 0) ps.bay.biomass -= ps.bay.biomass * Math.min(1, CFG.spoilRatePerH * (1 + pastH)) * dtH;   // a rising curve
+            if (ps.bay.biomass < cap * 0.5) ps.fullSince = null;   // rot only ends when the bay is mostly gone, or the pilot empties it
+        }
+        // shipping: an invested planet sends its biomass to the station it serves, favor by proxy
+        if (ps.ship && invested(ps)) {
+            ps.shipT += 60;
+            if (ps.shipT >= CFG.shipEveryMin * 60) {
+                ps.shipT = 0;
+                var st = servingStationOf(name), units = Math.floor(ps.bay.biomass + 1e-6);
+                if (st && units > 0 && portWants(st, 'biomass')) {
+                    ps.bay.biomass -= units;
+                    var fav = Math.floor(units / CFG.favorPerWantUnit.biomass);
+                    if (fav > 0) bumpFavorIn(profile.quadrantId === 'q2' ? 'q2' : 'q2', st, fav);
+                    ps.lastShipped = { units: units, favor: fav, at: t0 };
+                }
+            }
+        }
+    }
+    if (guard >= 1500) ps.lastTick = now;   // an absence beyond a day: the bay is long since settled
+    // a build finishes at its own moment, not at the next whole minute
+    ps.tiles.forEach(function (t) { if (t.doneAt !== null && t.doneAt <= now) { t.level = t.target; t.doneAt = null; } });
+}
+function tickAllPlanets() { Object.keys(PLANETS).forEach(function (n) { if (profile.planets[n]) tickPlanet(n); }); }
+
+// ---- costs and actions -----------------------------------------------------
+function tileCost(kind, level) {
+    var base = CFG.tileCost[kind], m = Math.pow(CFG.tileLevelCostMult, level - 1), out = {};
+    Object.keys(base).forEach(function (k) { out[k] = Math.ceil(base[k] * m - 1e-9); });
+    return out;
+}
+function costText(c) {
+    var parts = [];
+    if (c.ore) parts.push(c.ore + ' ore');
+    if (c.alloy) parts.push(c.alloy + ' alloy');
+    if (c.biomass) parts.push(c.biomass + ' biomass');
+    if (c.credits) parts.push(c.credits + ' credits');
+    return parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : (parts[0] || 'nothing');
+}
+function canAfford(c) {
+    return profile.credits >= (c.credits || 0) && ore >= (c.ore || 0) &&
+           profile.resources.alloy >= (c.alloy || 0) && profile.resources.biomass >= (c.biomass || 0);
+}
+function missingText(c) {
+    var m = [];
+    if (profile.credits < (c.credits || 0)) m.push((c.credits - profile.credits) + ' more credits');
+    if (ore < (c.ore || 0)) m.push((c.ore - ore) + ' more ore');
+    if (profile.resources.alloy < (c.alloy || 0)) m.push((c.alloy - profile.resources.alloy) + ' more alloy');
+    if (profile.resources.biomass < (c.biomass || 0)) m.push((c.biomass - profile.resources.biomass) + ' more biomass');
+    return m.join(' and ');
+}
+function pay(c) {
+    profile.credits -= c.credits || 0; ore -= c.ore || 0;
+    profile.resources.alloy -= c.alloy || 0; profile.resources.biomass -= c.biomass || 0;
+}
+function shareCostOf(t) { return CFG.shareCostPerLevel * t.level; }
+function minutesLeft(t) { return Math.max(1, Math.ceil((t.doneAt - profile.clock) / 60)); }
+
+function tileLine(name, i) {
+    var ps = planetState(name), t = ps.tiles[i], r = Math.floor(i / 3) + 1, c = (i % 3) + 1;
+    var head = 'Row ' + r + ', column ' + c + '. ';
+    if (!t.kind) return head + 'Empty. Build agriculture, industry, or economic.';
+    var kindL = capFirst(t.kind) + ', level ' + t.level;
+    if (t.level < 1) return head + capFirst(t.kind) + ', yours, being built, done in ' + minutesLeft(t) + ' minutes.';
+    var h = tileHourly(ps, i);
+    var makes = t.kind === 'agriculture' ? 'biomass' : t.kind === 'economic' ? 'credits' : 'alloy';
+    var rate = h.biomass || h.credits || h.alloy;
+    var line;
+    if (t.npc) {
+        line = head + kindL + ', built by the planet. ' + (t.share > 0 ? 'You hold ' + Math.round(t.share * 100) + ' percent, making ' + fmtPrice(rate) + ' ' + makes + ' an hour.' :
+               'You hold no share. A ' + Math.round(CFG.shareStep * 100) + ' percent share costs ' + shareCostOf(t) + ' credits.');
+    } else {
+        line = head + kindL + ', yours. ' + (t.kind === 'industry'
+               ? 'Refining fed ore into alloy, ' + Math.floor(t.feed) + ' ore on hand.'
+               : 'Making ' + fmtPrice(rate) + ' ' + makes + ' an hour.');
+        if (t.doneAt !== null) line += ' Levelling to ' + t.target + ', done in ' + minutesLeft(t) + ' minutes.';
+        else if (t.level < CFG.tileLevelMax) line += ' Level ' + (t.level + 1) + ' needs ' + costText(tileCost(t.kind, t.level + 1)) + '.';
+        else line += ' At the top level.';
+    }
+    var adj = tileAdj(ps, i);
+    if (adj > 0) line += ' Neighbours add ' + Math.round(adj * 100) + ' percent.';
+    return line;
+}
+function bayText(ps) {
+    var parts = [];
+    ['biomass', 'alloy', 'credits'].forEach(function (k) { var n = Math.floor(ps.bay[k] + 1e-9); if (n > 0) parts.push(n + ' ' + k); });
+    return parts.length ? parts.join(', ') : 'empty';
+}
+function bayState(ps) {
+    var cap = bayCapOf(ps);
+    if (ps.bay.biomass >= cap - 1e-9) return ps.fullSince !== null && profile.clock - ps.fullSince > CFG.spoilAfterH * 3600 ? 'full, spoiling' : 'full';
+    return ps.bay.biomass >= cap / 2 ? 'half full' : 'filling';
+}
+function collectBay(name) {
+    var ps = planetState(name); tickPlanet(name);
+    var bio = Math.floor(ps.bay.biomass + 1e-9), al = Math.floor(ps.bay.alloy + 1e-9), cr = Math.floor(ps.bay.credits + 1e-9);
+    if (bio + al + cr <= 0) { say('The holding bay is empty.'); return; }
+    var room = cargoRoom();
+    var takeAl = Math.min(al, Math.floor(room / CFG.cargoWeightAlloy)); room -= takeAl * CFG.cargoWeightAlloy;
+    var takeBio = Math.min(bio, Math.floor(room / CFG.cargoWeightBiomass));
+    ps.bay.alloy -= takeAl; ps.bay.biomass -= takeBio; ps.bay.credits -= cr; ps.fullSince = null;
+    profile.resources.alloy += takeAl; profile.resources.biomass += takeBio; profile.credits += cr;
+    saveProfile();
+    var got = [];
+    if (takeBio) got.push(takeBio + ' biomass'); if (takeAl) got.push(takeAl + ' alloy'); if (cr) got.push(cr + ' credits');
+    var left = (bio - takeBio) + (al - takeAl);
+    say(got.length ? 'Collected ' + got.join(', ') + '. Hold ' + cargoUsed() + ' of ' + CFG.cargoMax + '.' + (left ? ' The rest stays in the bay: the hold is full.' : '')
+                   : 'The hold is full. Nothing collected.');
+}
+function buildTile(name, i, kind) {
+    var ps = planetState(name), t = ps.tiles[i], c = tileCost(kind, 1);
+    if (!canAfford(c)) { SIM.cues.play('refusal_dud'); say('Building ' + kind + ' needs ' + costText(c) + '. You lack ' + missingText(c) + '.'); return false; }
+    pay(c);
+    t.kind = kind; t.npc = false; t.level = 0; t.target = 1; t.feed = 0;
+    t.doneAt = profile.clock + CFG.tileBuildMin[1] * 60;
+    ps.touched = true; saveProfile();
+    say('Building ' + kind + '. It will be done in ' + CFG.tileBuildMin[1] + ' minutes. Paid ' + costText(c) + '.');
+    return true;
+}
+function levelTile(name, i) {
+    var ps = planetState(name), t = ps.tiles[i];
+    if (t.doneAt !== null) { say('Already levelling, done in ' + minutesLeft(t) + ' minutes.'); return false; }
+    if (t.level >= CFG.tileLevelMax) { say('This tile is at the top level.'); return false; }
+    var c = tileCost(t.kind, t.level + 1);
+    if (!canAfford(c)) { SIM.cues.play('refusal_dud'); say('Level ' + (t.level + 1) + ' needs ' + costText(c) + '. You lack ' + missingText(c) + '.'); return false; }
+    pay(c);
+    t.target = t.level + 1; t.doneAt = profile.clock + CFG.tileBuildMin[t.target] * 60;
+    saveProfile();
+    say('Levelling to ' + t.target + '. Done in ' + CFG.tileBuildMin[t.target] + ' minutes. Paid ' + costText(c) + '.');
+    return true;
+}
+function investTile(name, i) {
+    var ps = planetState(name), t = ps.tiles[i];
+    if (t.share >= CFG.shareCap - 1e-9) { say('You already hold the most a share can be, ' + Math.round(CFG.shareCap * 100) + ' percent.'); return; }
+    var cost = shareCostOf(t);
+    if (profile.credits < cost) { SIM.cues.play('refusal_dud'); say('A ' + Math.round(CFG.shareStep * 100) + ' percent share costs ' + cost + ' credits. You lack ' + (cost - profile.credits) + '.'); return; }
+    profile.credits -= cost; t.share = Math.round((t.share + CFG.shareStep) * 100) / 100; t.paid += cost;
+    ps.touched = true; saveProfile();
+    say('You now hold ' + Math.round(t.share * 100) + ' percent of the ' + t.kind + ' tile. Paid ' + cost + ' credits.');
+}
+function sellShare(name, i) {
+    var ps = planetState(name), t = ps.tiles[i];
+    if (t.share <= 0) { say('You hold no share here.'); return; }
+    var steps = Math.round(t.share / CFG.shareStep), back = Math.floor(t.paid / steps * CFG.shareSellback);
+    t.paid -= Math.round(t.paid / steps); t.share = Math.round((t.share - CFG.shareStep) * 100) / 100;
+    profile.credits += back; saveProfile();
+    say('Sold a share for ' + back + ' credits. You hold ' + Math.round(t.share * 100) + ' percent.');
+}
+function feedTile(name, i) {
+    var ps = planetState(name), t = ps.tiles[i], capF = CFG.tileFeedCap * t.level;
+    var room = Math.max(0, capF - t.feed), n = Math.min(ore, room);
+    if (n <= 0) { say(ore <= 0 ? 'No ore in the hold to feed it.' : 'The refinery is full, ' + Math.floor(t.feed) + ' ore.'); return; }
+    ore -= n; t.feed += n; saveProfile();
+    say('Fed ' + n + ' ore. The refinery holds ' + Math.floor(t.feed) + '.');
+}
+
+// ---- the grid UI (landed on a planet) ----------------------------------------
+var gridUI = { mode: 'grid', idx: 4, item: 0 };
+function gridPlanet() { return docked.poi.name; }
+function tileMenuItems(name, i) {
+    var ps = planetState(name), t = ps.tiles[i], items = [];
+    if (!t.kind) {
+        ['agriculture', 'industry', 'economic'].forEach(function (k) {
+            items.push({ label: 'Build ' + k, desc: 'Costs ' + costText(tileCost(k, 1)) + ', done in ' + CFG.tileBuildMin[1] + ' minutes.',
+                         run: function () { buildTile(name, i, k); } });
+        });
+    } else if (t.npc) {
+        items.push({ label: 'Invest', desc: 'A ' + Math.round(CFG.shareStep * 100) + ' percent share, ' + shareCostOf(t) + ' credits.', run: function () { investTile(name, i); } });
+        if (t.share > 0) items.push({ label: 'Sell share', desc: 'Back at ' + Math.round(CFG.shareSellback * 100) + ' percent of what was paid.', run: function () { sellShare(name, i); } });
+    } else {
+        items.push({ label: 'Level up', desc: t.doneAt !== null ? 'Levelling, done in ' + minutesLeft(t) + ' minutes.'
+                     : t.level >= CFG.tileLevelMax ? 'At the top level.' : 'Costs ' + costText(tileCost(t.kind, t.level + 1)) + '.', run: function () { levelTile(name, i); } });
+        if (t.kind === 'industry') items.push({ label: 'Feed ore', desc: 'Move the ore in your hold into the refinery.', run: function () { feedTile(name, i); } });
+    }
+    items.push({ label: 'Collect', desc: 'The holding bay: ' + bayText(ps) + '.', run: function () { collectBay(name); } });
+    items.push({ label: 'Close', desc: 'Back to the grid.', run: function () { gridUI.mode = 'grid'; say(gridSpeak()); } });
+    return items;
+}
+function gridSpeak() { tickPlanet(gridPlanet()); return tileLine(gridPlanet(), gridUI.idx); }
+function openGrid() {
+    stationSubmenu = 'grid';
+    gridUI.mode = 'grid'; gridUI.idx = 4;
+    var name = gridPlanet(), ps = planetState(name);
+    tickPlanet(name);
+    say(name + ' grid, three by three. Arrows move, Enter opens a tile, Escape returns. Holding bay: ' + bayText(ps) + ', ' + bayState(ps) + '. ' + tileLine(name, gridUI.idx));
+}
+function gridKey(lname) {
+    var name = gridPlanet();
+    tickPlanet(name);
+    if (gridUI.mode === 'tile') {
+        var items = tileMenuItems(name, gridUI.idx), n = items.length;
+        if (lname === 'escape' || lname === 'x') { gridUI.mode = 'grid'; say(gridSpeak()); return; }
+        if (lname === 'arrowdown') { menuClick(); gridUI.item = (gridUI.item + 1) % n; say(items[gridUI.item].label + '. ' + items[gridUI.item].desc); return; }
+        if (lname === 'arrowup') { menuClick(); gridUI.item = (gridUI.item - 1 + n) % n; say(items[gridUI.item].label + '. ' + items[gridUI.item].desc); return; }
+        if (lname === 'enter') { menuSelectSound(); items[gridUI.item].run(); return; }
+        if (lname === 'y') { speakTotals(); return; }
+        say('Up and down browse, Enter selects, Escape returns to the grid. ' + items[gridUI.item].label + '.');
+        return;
+    }
+    var i = gridUI.idx, r = Math.floor(i / 3), c = i % 3, moved = false;
+    if (lname === 'escape' || lname === 'x') { stationSubmenu = null; say('Planet menu. ' + stationItemText()); return; }
+    if (lname === 'arrowright' && c < 2) { gridUI.idx++; moved = true; }
+    else if (lname === 'arrowleft' && c > 0) { gridUI.idx--; moved = true; }
+    else if (lname === 'arrowdown' && r < 2) { gridUI.idx += 3; moved = true; }
+    else if (lname === 'arrowup' && r > 0) { gridUI.idx -= 3; moved = true; }
+    else if (lname === 'home') { gridUI.idx = r * 3; moved = true; }
+    else if (lname === 'end') { gridUI.idx = r * 3 + 2; moved = true; }
+    else if (lname === 'enter') {
+        menuSelectSound(); gridUI.mode = 'tile'; gridUI.item = 0;
+        var its = tileMenuItems(name, gridUI.idx);
+        say('Tile menu. ' + its[0].label + '. ' + its[0].desc);
+        return;
+    } else if (lname === 'tab') { say(gridSpeak()); return; }
+    else if (lname === 'y') { speakTotals(); return; }
+    else if (lname === 'arrowright' || lname === 'arrowleft' || lname === 'arrowdown' || lname === 'arrowup') {
+        SIM.audio.blip(220, 80, 0.1); say('Edge of the grid. ' + tileLine(name, gridUI.idx)); return;
+    } else { SIM.audio.blip(220, 80, 0.1); say('Arrows move, Enter opens a tile, Escape returns to the planet menu.'); return; }
+    if (moved) { menuClick(); say(tileLine(name, gridUI.idx)); }
+}
+
+// ---- F7 holdings ------------------------------------------------------------
+var holdingsScreen = { open: false, idx: -1, lines: [] };
+function buildHoldingsLines() {
+    var lines = [], names = Object.keys(PLANETS).filter(function (n) { return profile.planets[n] && profile.planets[n].touched; });
+    names.forEach(function (n) { tickPlanet(n); });
+    if (!names.length) {
+        lines.push({ text: 'You hold nothing yet. Land on a planet in Q2, open its grid, and invest in a tile or build one.' });
+        return lines;
+    }
+    var ready = [], spoiling = [];
+    names.forEach(function (n) {
+        var ps = profile.planets[n];
+        if (ps.bay.biomass + ps.bay.alloy + ps.bay.credits >= 1) ready.push(n);
+        if (bayState(ps) === 'full, spoiling') spoiling.push(n);
+    });
+    lines.push({ text: ready.length ? 'Ready: ' + ready.length + (ready.length === 1 ? ' bay' : ' bays') + ' to collect' +
+        (spoiling.length ? ', ' + spoiling.length + ' spoiling — ' + spoiling.join(', ') : '') + '.' : 'Nothing ready to collect.' });
+    lines.push({ text: 'Q2, heading.', heading: true });
+    var total = { biomass: 0, alloy: 0, credits: 0 };
+    names.forEach(function (n) {
+        var ps = profile.planets[n];
+        lines.push({ text: n + '. Level ' + planetLevel(ps) + '. Holding bay: ' + bayText(ps) + ', ' + bayState(ps) +
+                    (ps.ship ? '. Ships to ' + (servingStationOf(n) || 'no station') + '.' : '. Shipping off.') });
+        ps.tiles.forEach(function (t, i) {
+            if (!t.kind || (t.npc && t.share <= 0)) return;
+            var h = tileHourly(ps, i);
+            if (t.level >= 1) { total.biomass += h.biomass; total.credits += h.credits; total.alloy += h.alloy; }
+            lines.push({ text: tileLine(n, i) });
+        });
+    });
+    var tp = [];
+    if (total.biomass) tp.push(fmtPrice(total.biomass) + ' biomass'); if (total.alloy) tp.push(fmtPrice(total.alloy) + ' alloy'); if (total.credits) tp.push(fmtPrice(total.credits) + ' credits');
+    lines.push({ text: 'Total per play-hour: ' + (tp.length ? tp.join(', ') : 'nothing yet') + '.' });
+    return lines;
+}
+function openHoldingsScreen() {
+    holdingsScreen.open = true; holdingsScreen.idx = -1;
+    holdingsScreen.lines = buildHoldingsLines();
+    keysDown = {}; thrusterSync(null);
+    if (SIM.audio.ctx && SIM.audio.masterGain && !menuOpen && !(docked || hailMenu.open)) SIM.audio.ramp(SIM.audio.masterGain.gain, 0.0001, 0.2);
+    say('Holdings. ' + holdingsScreen.lines.length + ' lines. ' + holdingsScreen.lines[0].text + ' Down arrow reads line by line, H jumps headings, Escape closes.');
+}
+function closeHoldingsScreen() {
+    holdingsScreen.open = false;
+    if (SIM.audio.ctx && SIM.audio.masterGain && !menuOpen && !(docked || hailMenu.open)) SIM.audio.ramp(SIM.audio.masterGain.gain, CFG.masterGain, 0.2);
+    say('Holdings closed.');
+}
+function holdingsKey(lname, shift) {
+    if (lname === 'escape' || lname === 'f7') { closeHoldingsScreen(); return; }
+    var L = holdingsScreen.lines, n = L.length;
+    if (lname === 'arrowdown') {
+        if (holdingsScreen.idx < n - 1) { holdingsScreen.idx++; say(L[holdingsScreen.idx].text); }
+        else { SIM.audio.blip(220, 80, 0.1); say('End of the list.'); }
+    } else if (lname === 'arrowup') {
+        if (holdingsScreen.idx > 0) { holdingsScreen.idx--; say(L[holdingsScreen.idx].text); }
+        else { holdingsScreen.idx = 0; SIM.audio.blip(220, 80, 0.1); say('Top of the list.'); }
+    } else if (lname === 'h') {
+        var i = holdingsScreen.idx;
+        if (shift) { for (i = holdingsScreen.idx - 1; i >= 0; i--) if (L[i].heading) break; if (i < 0) { SIM.audio.blip(220, 80, 0.1); say('No previous heading.'); return; } }
+        else { for (i = holdingsScreen.idx + 1; i < n; i++) if (L[i].heading) break; if (i >= n) { SIM.audio.blip(220, 80, 0.1); say('No next heading.'); return; } }
+        holdingsScreen.idx = i; say(L[i].text);
+    } else if (lname === 'y') { speakTotals(); }
+    else { say('Up and down arrows read your holdings, H jumps headings, Escape closes.'); }
+}
+
 // ============================== 8B. SECTOR ==================================
 // The quadrant map (Q): a browsable overlay in the help-screen style. The
 // sim freezes and the world ducks while it is open; Enter sets the nav
@@ -9198,7 +9614,7 @@ function alliedMult(name) { return PORTS[name] && favorTier(favorOf(name)) === '
 // The price before anything moves it: base x (1 + bias) x saturation.
 function restingPrice(name, cat) {
     var d = PORTS[name];
-    return basePrice(cat) * (1 + (d && d.bias[cat] || 0)) * (d ? satFactor(satNow(name, cat)) : 1);
+    return basePrice(cat) * (1 + (d && d.bias[cat] || 0)) * (d ? satFactor(satNow(name, cat)) : 1) * planetEconMult(name);
 }
 // What the port pays per unit right now (the marginal price at the current saturation).
 function sellUnitPrice(name, cat) { return restingPrice(name, cat) * alliedMult(name); }
@@ -9947,6 +10363,8 @@ function closeHailMenu() {
 }
 
 function hailMenuKey(lname) {
+    if (lname === 'f4') { openPriceScreen(hailMenu.poi.name); return; }
+    if (lname === 'f7') { openHoldingsScreen(); return; }
     if (hailMenu.submenu === 'missions') { missionsKey(lname); return; }
     if (hailMenu.submenu === 'contracts') { contractsKey(lname); return; }
     var items = activeHailItems(), n = items.length;
@@ -9999,6 +10417,13 @@ function planetPoiGetter() { return docked ? docked.poi : hailMenu.poi; }
 var BUY_RCS_ITEM = null;
 TRANSPORTER_ITEMS.forEach(function (it) { if (it.label === 'Buy reaction mass') BUY_RCS_ITEM = it; });
 var PLANET_ITEMS = [
+    { label: 'Planet grid', desc: function () { var ps = planetState(docked.poi.name); tickPlanet(docked.poi.name); return 'Nine tiles to invest in or build. Holding bay: ' + bayText(ps) + '.'; },
+      run: function () { openGrid(); } },
+    { label: 'Shipping',
+      desc: function () { var ps = planetState(docked.poi.name), st = servingStationOf(docked.poi.name);
+          return ps.ship ? 'On. Each hour an invested planet ships its biomass to ' + (st || 'no station') + ' for favor. Enter turns it off.'
+                         : 'Off. Biomass waits in the bay for you. Enter turns it on.'; },
+      run: function () { var ps = planetState(docked.poi.name); ps.ship = !ps.ship; saveProfile(); say(ps.ship ? 'Shipping on.' : 'Shipping off. Biomass waits in the bay.'); } },
     makeSellItem('ore', function () { return docked.poi; }),
     makeSellItem('salvage', function () { return docked.poi; }),
     makeSellItem('alloy', function () { return docked.poi; }),
@@ -10304,8 +10729,11 @@ function updateStationRanges() {
 }
 
 function stationMenuKey(lname) {
+    if (lname === 'f4') { openPriceScreen(docked.poi.name); return; }   // SPEC 3.11/3.23b: the prices and holdings screens answer while docked
+    if (lname === 'f7') { openHoldingsScreen(); return; }
     if (stationSubmenu === 'modules') { moduleKey(lname); return; }
     if (stationSubmenu === 'lasers') { laserShopKey(lname); return; }
+    if (stationSubmenu === 'grid') { gridKey(lname); return; }
     var items = activeStationItems(), n = items.length;
     if (lname === 'escape' || lname === 'x') { undock(); return; }
     if (lname === 'arrowdown') { menuClick(); stationIdx = (stationIdx + 1) % n; say(stationItemText()); }
@@ -10916,6 +11344,9 @@ function onKeyDown(e) {
     // F4 prices (SPEC 3.11), same shell.
     if (priceScreen.open) { priceScreenKey(lname); return; }
 
+    // F7 holdings (SPEC 3.23b), same shell.
+    if (holdingsScreen.open) { holdingsKey(lname, !!e.shiftKey); return; }
+
     // The Sound settings list, same shell (reached from the mission menu).
     if (soundMenu.open) { soundKey(lname); return; }
 
@@ -11109,6 +11540,7 @@ function onKeyDown(e) {
         case 'f2':     openShipScreen(); break;
         case 'f3':     openResourceScreen(); break;
         case 'f4':     openPriceScreen(); break;
+        case 'f7':     openHoldingsScreen(); break;
         case 'f12':
             describeMode = true;
             say('Explore mode on. Press any key to hear what it does. F12 or Escape turns it off.');
@@ -11260,7 +11692,7 @@ function simTick(dt) {
         // leaving one is its own transition save in returnToSector).
         if (mode === 'sector') {
             portWatchIn -= dt;
-            if (portWatchIn <= 0) { portWatchIn = 1; watchPorts(); checkOrders(); }
+            if (portWatchIn <= 0) { portWatchIn = 1; watchPorts(); checkOrders(); tickAllPlanets(); }
             quadrantAutosaveIn -= dt;
             if (quadrantAutosaveIn <= 0) { saveProfile(); quadrantAutosaveIn = CFG.quadrantSaveEveryS; }
         }
@@ -11538,7 +11970,8 @@ window.__sim = {
             hailMenu: hailMenu.open ? { poiName: hailMenu.poi.name, idx: hailMenu.idx } : null,
             pos: { x: Math.round(ship.pos.x), y: Math.round(ship.pos.y), z: Math.round(ship.pos.z) },
             vel: { x: Math.round(ship.vel.x * 10) / 10, y: Math.round(ship.vel.y * 10) / 10, z: Math.round(ship.vel.z * 10) / 10, speed: Math.round(len(ship.vel) * 10) / 10 },
-            docked: docked ? { poiName: docked.poi.name } : null,
+            docked: docked ? { poiName: docked.poi.name, kind: docked.kind } : null,
+            stationSubmenu: stationSubmenu, grid: { mode: gridUI.mode, idx: gridUI.idx },
             warping: warping, menuResumable: menuResumable,
             warpFlight: warpFlight ? { totalTime: Math.round(warpFlight.totalTime * 100) / 100,
                 elapsed: Math.round(warpFlight.elapsed * 100) / 100, travel: Math.round(warpFlight.travel),
@@ -11649,6 +12082,7 @@ window.__sim = {
                                   version: profile.version, alloy: profile.resources.alloy,
                                   hydrogen: profile.resources.hydrogen,   // SPEC 3.84: was missing entirely
                                   biomass: profile.resources.biomass,
+                                  planets: Object.keys(profile.planets).reduce(function (o, n) { var ps = profile.planets[n]; o[n] = { lastTick: Math.round(ps.lastTick), fullSince: ps.fullSince, bay: { biomass: Math.round(ps.bay.biomass * 1000) / 1000, alloy: Math.round(ps.bay.alloy * 1000) / 1000, credits: Math.round(ps.bay.credits * 1000) / 1000 }, tiles: ps.tiles.map(function (t) { return { kind: t.kind, level: t.level, npc: t.npc, share: t.share, feed: Math.round(t.feed), doneAt: t.doneAt }; }) }; return o; }, {}),
                                   orders: profile.orders.map(function (o) { return { port: o.port, good: o.good, qty: o.qty, minutesLeft: orderMinutesLeft(o), collateral: o.collateral }; }),
                                   sat: (function () { var o = {}; var q = currentQuadrant(); if (q && q.ports) Object.keys(q.ports).forEach(function (n) { if (PORTS[n]) { o[n] = {}; PORT_CATEGORIES.forEach(function (c) { o[n][c] = Math.round(satNow(n, c) * 1000) / 1000; }); } }); return o; })(),
                                   cargo: { used: Math.round(cargoUsed() * 100) / 100, max: CFG.cargoMax },   // SPEC 3.14
@@ -12336,6 +12770,8 @@ function menuSubKey(lname, name) {
         openResourceScreen();
     } else if (lname === 'f4') {
         openPriceScreen();
+    } else if (lname === 'f7') {
+        openHoldingsScreen();
     } else if (lname === 'f12') {
         describeMode = true;
         say('Explore mode on. Press any key to hear what it does. F12 or Escape turns it off.');
@@ -12389,6 +12825,8 @@ function menuKey(lname, name) {
         openResourceScreen();
     } else if (lname === 'f4') {
         openPriceScreen();
+    } else if (lname === 'f7') {
+        openHoldingsScreen();
     } else if (lname === 'f12') {
         describeMode = true;
         say('Explore mode on. Press any key to hear what it does. F12 or Escape turns it off.');

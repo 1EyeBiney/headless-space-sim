@@ -10815,3 +10815,53 @@ not touch it).
 - New test hook `poke({upgrades:[ids]})`. F1 and README updated.
 - Not built: the contracted good being a trade good (A.9), a deadline that
   scales with distance, choosing which module to put up.
+
+## Round 71 (continued) — 3.23b DONE (the planet grid and F7)
+
+Machine-tested only (`70_markets.js` now 36 tests; full suite 117); every
+number is a placeholder (`CFG.tile*`, `share*`, `bayCap`, `spoil*`,
+`shipEveryMin`, `econPriceBonus`).
+- **`PLANETS` + `profile.planets[name]`** (Q2's Planet C and D; migration-
+  safe `{}`): nine tiles, each `{kind, level, npc, share, paid, doneAt,
+  target, feed}`; C starts with the planet's agriculture L2 (row 1 col 2) and
+  industry L1 (row 2 col 3), D with economic L2 and agriculture L1; the rest
+  empty. `planetState()` is lazy; `tickPlanet(name)` replays elapsed game
+  minutes (60 s steps, 1500-step guard) whenever anything reads it — so
+  nothing runs while the pilot is away except arithmetic, and a build always
+  completes at its own moment (final check against `now`).
+- **Landed menu:** the first item is **Planet grid** (then Shipping toggle,
+  the sells and buys, Prices, Launch). The grid: arrows (+Home/End) move
+  one tile and speak "Row 2, column 3. Industry, level 1, built by the
+  planet. You hold no share. A 10 percent share costs 1000 credits.";
+  Enter opens a tile menu — NPC tile: **Invest** (10% steps to 50%, 500 x
+  level credits a step), **Sell share** (60% of what was paid), Collect,
+  Close; empty tile: **Build agriculture/industry/economic** (cost and 5-
+  minute timer named); own tile: **Level up** (cost x1.8 a level, timers 5/
+  10/20/40/80 minutes), **Feed ore** (industry), Collect. Refusals name what
+  is lacking ("needs 1000 ore and 400 credits. You lack 1000 more ore.").
+  Escape returns to the planet menu and Launch still works.
+- **Production:** agriculture 60 biomass/hr, economic 120 credits/hr,
+  industry a refinery (up to 1000 ore/hr at 50 ore per alloy, fed by the
+  pilot; an NPC refinery you hold a share in needs no feed), x1.6 a level
+  above 1 (x share on an NPC tile), +15% per qualifying edge neighbour
+  (`FEEDS`: agriculture feeds industry, economic feeds agriculture,
+  industry feeds economic). An economic tile also raises its planet's
+  prices 3% a level (`planetEconMult`, folded into `restingPrice`).
+- **Bay:** per-resource cap by planet level (1 + pilot tiles at level 3+),
+  fills and stops; a full bay unvisited past `spoilAfterH` (2 h) rots its
+  biomass on a rising curve (25% an hour, growing) until the bay is half
+  gone or the pilot collects; alloy and credits wait. **Collect** (any tile
+  menu) moves what fits into the hold (alloy and biomass by weight) and the
+  credits straight to the purse.
+- **Shipping:** each `shipEveryMin` (60) an invested planet ships its
+  biomass to the station that serves it (`servingStationOf`) when that
+  station wants it: favor by proxy at `favorPerWantUnit.biomass` through
+  `bumpFavorIn` (a real `touchPort`, written even when the pilot is in
+  another quadrant). Test: +24 favor for a 50% share of the L2 tile over a
+  play-hour, the pilot flying elsewhere.
+- **F7 holdings** (also while docked or hailing): "Ready: 1 bay to collect,
+  1 spoiling — Planet D.", a Q2 heading, a line per planet and per invested
+  tile, then "Total per play-hour". H/Shift+H jump headings. F4 also answers
+  while docked and hailing. `state().economy.planets`, `state().grid`.
+- Not built here (Phase 4 per the spec): the shuttle line, control/unions,
+  medicine/spirits/weave/circuitry, `stationLevel` donations.

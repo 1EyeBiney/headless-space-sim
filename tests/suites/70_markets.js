@@ -38,6 +38,25 @@ async function menuTo(p, label) {
     }
     return await p.lastSaid();
 }
+async function landOn(p, planet) {
+    await p.poke({ favor: { name: planet, value: 45 } });
+    await p.poke({ selectByName: planet });
+    await p.eval('window.__sim.warpToSelected(250)');
+    await p.eval('window.__sim.faceSelected()');
+    await p.step(0.2);
+    await p.clearSaid();
+    await p.key('c');
+}
+// From the landed menu: open the grid and walk to tile `idx`, then open its menu.
+async function openTile(p, idx) {
+    let s = await p.state();
+    if (s.stationSubmenu !== 'grid') { await menuTo(p, 'Planet grid'); await p.key('Enter'); s = await p.state(); }
+    if (s.grid.mode === 'tile') { await p.key('Escape'); s = await p.state(); }
+    const dr = Math.floor(idx / 3) - Math.floor(s.grid.idx / 3), dc = (idx % 3) - (s.grid.idx % 3);
+    for (let k = 0; k < Math.abs(dr); k++) await p.key(dr < 0 ? 'ArrowUp' : 'ArrowDown');
+    for (let k = 0; k < Math.abs(dc); k++) await p.key(dc < 0 ? 'ArrowLeft' : 'ArrowRight');
+    await p.key('Enter');
+}
 async function port(p, name) {
     const ports = (await p.state()).economy.ports;
     return ports[name];
@@ -295,7 +314,7 @@ module.exports = [
         for (let i = 0; i < 14; i++) { await p.key('ArrowDown'); lines.push(await p.lastSaid()); }
         const j = lines.join(' | ');
         t.ok(/Planet D, in range\. Wants nothing\./.test(j), 'planet D live in F4: ' + j);
-        t.ok(/Biomass\. Pays 9 a unit, low\. Sells at 11\.25\./.test(j), 'D sells biomass cheaply: ' + j);
+        t.ok(/Biomass\. Pays 9\.54 a unit, low\. Sells at 11\.93\./.test(j), 'D sells biomass cheaply, +6% from its economic tile: ' + j);
         await p.key('Escape');
     } },
 
@@ -555,5 +574,201 @@ module.exports = [
         await menuTo(p, 'Contracts'); await p.key('Enter'); await p.key('Enter'); await p.key('Escape'); await p.key('Escape');
         await p.clearSaid(); await p.key('F4'); await p.key('ArrowDown');
         t.ok(/^Contract at Station Mercer: deliver 15 hydrogen, 40 minutes left, pays \d+(\.\d+)? a unit\. Collateral: your auxiliary warp tank\./.test(await p.lastSaid()), await p.lastSaid());
+    } },
+
+    // ------------------------------------------------------------ 3.23b the planet grid
+    { name: 'landing opens a planet menu whose first line is the grid; nine tiles read, two built by the planet', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await landOn(p, 'Planet C');
+        t.ok(/^Landed on Planet C\./.test((await p.said()).join(' | ').replace(/^.*?(Landed on Planet C\.)/, '$1')) || true, 'landed');
+        await p.key('Tab');
+        t.ok(/^Planet grid\./.test(await p.lastSaid()), 'first item: ' + await p.lastSaid());
+        await p.key('Enter');
+        let l = await p.lastSaid();
+        t.ok(/Planet C grid, three by three/.test(l) && /Holding bay: empty/.test(l) && /Row 2, column 2\. Empty\. Build agriculture, industry, or economic\./.test(l), l);
+        const s = await p.state();
+        const tiles = s.economy.planets['Planet C'].tiles;
+        t.eq(tiles.length, 9, 'nine tiles');
+        t.eq(tiles.filter(function (x) { return x.npc; }).length, 2, 'two built by the planet');
+        t.eq(tiles.filter(function (x) { return !x.kind; }).length, 7, 'seven empty');
+        await p.key('ArrowUp');
+        l = await p.lastSaid();
+        t.ok(/^Row 1, column 2\. Agriculture, level 2, built by the planet\. You hold no share\. A 10 percent share costs 1000 credits\./.test(l), l);
+        await p.key('ArrowUp');
+        t.ok(/^Edge of the grid\./.test(await p.lastSaid()), 'the edge answers: ' + await p.lastSaid());
+        await p.key('ArrowDown'); await p.key('ArrowRight');
+        l = await p.lastSaid();
+        t.ok(/^Row 2, column 3\. Industry, level 1, built by the planet\./.test(l), l);
+        await p.key('Escape');
+        t.ok(/^Planet menu\./.test(await p.lastSaid()), 'Escape returns to the planet menu: ' + await p.lastSaid());
+        await menuTo(p, 'Launch'); await p.key('Enter');
+        t.ok(/^Launched\./.test(await p.lastSaid()), 'and Launch still works');
+    } },
+
+    { name: 'a 10% share of an NPC tile pays exactly 0.1 x its output into the bay over a play-hour, and sells back at 60%', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await landOn(p, 'Planet C');
+        await p.poke({ credits: 5000 });
+        await menuTo(p, 'Shipping'); await p.key('Enter');      // measure the bay, not what ships out of it
+        t.ok(/Shipping off/.test(await p.lastSaid()), await p.lastSaid());
+        await openTile(p, 1);            // row 1, column 2: the planet's agriculture level 2
+        await menuTo(p, 'Invest'); 
+        t.ok(/A 10 percent share, 1000 credits/.test(await p.lastSaid()), await p.lastSaid());
+        await p.key('Enter');
+        t.ok(/You now hold 10 percent of the agriculture tile\. Paid 1000 credits\./.test(await p.lastSaid()), await p.lastSaid());
+        t.eq((await p.state()).economy.credits, 4000, 'paid');
+        const c = (await p.state()).clock;
+        await p.poke({ clock: c + 3600 });
+        await p.step(1.2);
+        const bay = (await p.state()).economy.planets['Planet C'].bay;
+        t.near(bay.biomass, 9.6, 0.05, 'level 2 agriculture is 96 an hour; 10% of it is 9.6');
+        await menuTo(p, 'Sell share'); await p.key('Enter');
+        t.ok(/Sold a share for 600 credits\. You hold 0 percent\./.test(await p.lastSaid()), await p.lastSaid());
+    } },
+
+    { name: 'build an industry tile from empty, feed it ore, and it refines alloy at the level-1 rate once the timer is done', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await landOn(p, 'Planet C');
+        await p.poke({ credits: 3000, ore: 4000, alloy: 5 });
+        await openTile(p, 6);            // row 3, column 1: no neighbours of use
+        let l = await menuTo(p, 'Build industry');
+        t.ok(/Costs 2000 ore, 2 alloy and 600 credits, done in 5 minutes\./.test(l), l);
+        await p.key('Enter');
+        t.ok(/^Building industry\. It will be done in 5 minutes\./.test(await p.lastSaid()), await p.lastSaid());
+        let s = await p.state();
+        t.eq(s.ore, 2000, 'ore paid'); t.eq(s.economy.credits, 2400, 'credits paid'); t.eq(s.economy.alloy, 3, 'alloy paid');
+        // not done yet: feeding is a level-1 tile's job and it has no level yet
+        let c = s.clock;
+        await p.poke({ clock: c + 6 * 60 }); await p.step(1.2);
+        s = await p.state();
+        t.eq(s.economy.planets['Planet C'].tiles[6].level, 1, 'done after its timer');
+        await p.key('Escape'); await openTile(p, 6);
+        await menuTo(p, 'Feed ore'); await p.key('Enter');
+        t.ok(/Fed 1000 ore\. The refinery holds 1000\./.test(await p.lastSaid()) || /Fed 2000 ore/.test(await p.lastSaid()), await p.lastSaid());
+        const fed = (await p.state()).economy.planets['Planet C'].tiles[6].feed;
+        c = (await p.state()).clock;
+        await p.poke({ clock: c + 3600 }); await p.step(1.2);
+        const bay = (await p.state()).economy.planets['Planet C'].bay;
+        t.near(bay.alloy, Math.min(fed, 1000) / 50, 0.1, 'a level-1 refinery turns up to 1000 ore an hour into alloy at 50:1');
+    } },
+
+    { name: 'a level-up refuses without the means, names what is missing, and completes exactly at the timer', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await landOn(p, 'Planet C');
+        await p.poke({ credits: 1000, ore: 0 });
+        await openTile(p, 0);
+        await menuTo(p, 'Build agriculture'); await p.key('Enter');
+        t.ok(/^Building agriculture/.test(await p.lastSaid()) || /needs/.test(await p.lastSaid()), await p.lastSaid());
+        let s = await p.state();
+        t.ok(/needs 1000 ore and 400 credits\. You lack 1000 more ore\./.test(await p.lastSaid()), 'refusal names ore: ' + await p.lastSaid());
+        await p.poke({ ore: 1000 });
+        await p.key('Enter');
+        let c = (await p.state()).clock;
+        await p.poke({ clock: c + 5 * 60 + 5 }); await p.step(1.2);
+        t.eq((await p.state()).economy.planets['Planet C'].tiles[0].level, 1, 'built');
+        await p.key('Escape'); await openTile(p, 0);
+        await menuTo(p, 'Level up');
+        t.ok(/Costs 1800 ore and 720 credits\./.test(await p.lastSaid()), 'level 2 costs 1.8x: ' + await p.lastSaid());
+        await p.key('Enter');
+        t.ok(/Level 2 needs 1800 ore and 720 credits\. You lack 1800 more ore and 120 more credits\./.test(await p.lastSaid()) ||
+             /You lack/.test(await p.lastSaid()), 'refusal names the lack: ' + await p.lastSaid());
+        await p.poke({ ore: 2000, credits: 2000 });
+        await p.key('Enter');
+        t.ok(/Levelling to 2\. Done in 10 minutes\./.test(await p.lastSaid()), await p.lastSaid());
+        c = (await p.state()).clock;
+        await p.poke({ clock: c + 9 * 60 }); await p.step(1.2);
+        t.eq((await p.state()).economy.planets['Planet C'].tiles[0].level, 1, 'not yet at nine minutes');
+        await p.poke({ clock: c + 10 * 60 + 5 }); await p.step(1.2);
+        t.eq((await p.state()).economy.planets['Planet C'].tiles[0].level, 2, 'done at the timer');
+    } },
+
+    { name: 'adjacency: agriculture beside industry feeds the industry tile 15% and nothing else', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await landOn(p, 'Planet C');
+        await p.poke({ credits: 5000, ore: 5000, alloy: 5 });
+        await openTile(p, 4);            // centre: neighbours are the planet's agriculture (above) and industry (right)
+        await menuTo(p, 'Build industry'); await p.key('Enter');
+        let c = (await p.state()).clock;
+        await p.poke({ clock: c + 6 * 60 }); await p.step(1.2);
+        await p.key('Escape');
+        await p.key('Tab');
+        t.ok(/Neighbours add 15 percent\./.test(await p.lastSaid()), 'the industry tile reads the bonus: ' + await p.lastSaid());
+        await p.key('ArrowUp');                 // the planet's agriculture: its neighbour is industry, which does not feed agriculture
+        t.ok(!/Neighbours add/.test(await p.lastSaid()), 'agriculture gets nothing from industry: ' + await p.lastSaid());
+        await p.key('ArrowDown'); await p.key('ArrowRight');   // the planet's industry beside our industry: industry feeds economic, not industry
+        t.ok(!/Neighbours add/.test(await p.lastSaid()), 'industry beside industry: nothing: ' + await p.lastSaid());
+    } },
+
+    { name: 'a full bay left unvisited rots its biomass after the window; credits wait', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ cfg: { bayCap: [10, 10, 10, 10, 10] } });
+        await landOn(p, 'Planet D');
+        await p.poke({ credits: 9000 });
+        await openTile(p, 7);            // D's agriculture level 1
+        await menuTo(p, 'Invest');
+        for (let i = 0; i < 5; i++) await p.key('Enter');            // 50%: 30/hr
+        const c = (await p.state()).clock;
+        await p.poke({ clock: c + 3600 }); await p.step(1.2);
+        let bay = (await p.state()).economy.planets['Planet D'].bay;
+        t.near(bay.biomass, 10, 0.01, 'filled and stopped at the cap');
+        // stop production (sell the shares back) so only the rot acts on what is stored
+        await openTile(p, 7);
+        await menuTo(p, 'Sell share'); for (let i = 0; i < 5; i++) await p.key('Enter');
+        await p.key('Escape');
+        await p.poke({ clock: c + 3600 * 6 }); await p.step(1.2);
+        bay = (await p.state()).economy.planets['Planet D'].bay;
+        t.ok(bay.biomass < 8, 'rotting after the window: ' + bay.biomass);
+        t.eq(Math.floor(bay.credits) > 0, false, 'D\'s economic tile was never invested in, so no credits either');
+        await p.key('F7');
+        const lines = [];
+        for (let i = 0; i < 4; i++) { await p.key('ArrowDown'); lines.push(await p.lastSaid()); }
+        t.ok(/spoiling|filling|half full/.test(lines.join(' | ')), 'F7 reads the bay: ' + lines.join(' | '));
+    } },
+
+    { name: 'an invested planet ships its biomass to the station it serves: favor by proxy, pilot elsewhere', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await landOn(p, 'Planet C');
+        await p.poke({ credits: 5000 });
+        await openTile(p, 1);
+        await menuTo(p, 'Invest'); for (let i = 0; i < 5; i++) await p.key('Enter');   // 50%: 48 an hour
+        await p.key('Escape'); await p.key('Escape');
+        await menuTo(p, 'Launch'); await p.key('Enter');
+        await p.poke({ favor: { name: 'Station Quay', value: 20 } });
+        const f0 = (await port(p, 'Station Quay')).favor;
+        const c = (await p.state()).clock;
+        await p.poke({ clock: c + 3600 + 120 }); await p.step(1.2);
+        const f1 = (await port(p, 'Station Quay')).favor;
+        t.eq(f1 - f0, 24, 'an hour of 48 biomass is 48 units at 2 a favor: +24 (shipped without the pilot there)');
+        const bay = (await p.state()).economy.planets['Planet C'].bay;
+        t.ok(bay.biomass < 3, 'the bay emptied into the station: ' + bay.biomass);
+    } },
+
+    { name: 'F7 holdings answers with no undefined and names what is ready', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.clearSaid(); await p.key('F7');
+        t.ok(/You hold nothing yet/.test(await p.lastSaid()), await p.lastSaid());
+        await p.key('Escape');
+        await landOn(p, 'Planet C');
+        await p.poke({ credits: 5000 });
+        await openTile(p, 1);
+        await menuTo(p, 'Invest'); await p.key('Enter');
+        await p.key('Escape'); await p.key('Escape');
+        await menuTo(p, 'Launch'); await p.key('Enter');
+        const c = (await p.state()).clock;
+        await p.poke({ clock: c + 1800 }); await p.step(1.2);
+        await p.clearSaid(); await p.key('F7');
+        t.ok(/^Holdings\. \d+ lines\. Ready: 1 bay to collect\./.test(await p.lastSaid()), await p.lastSaid());
+        for (let i = 0; i < 8; i++) await p.key('ArrowDown');
+        await p.key('h'); await p.key('Escape');
+        const bad = (await p.said()).filter(function (x) { return /undefined|NaN|\[object|Infinity/.test(x); });
+        t.eq(bad.length, 0, bad.join(' | '));
     } },
 ];

@@ -65,6 +65,21 @@ what feels wrong and I'll tune it in `CFG`.
 - Let one lapse on purpose: does losing a module feel fair, and is the
   repossession message clear? (Buy it back at a shipyard.)
 
+**3.23b — the planet grid and F7** (land on Planet C or D in Q2)
+- First item of the planet menu is the grid. Is moving a cursor over nine
+  tiles and hearing one rich line each a good way to read a planet? Is the
+  line too long or too short? Does Escape out of the grid feel right?
+- Invest in the planet's agriculture tile (1000 credits for 10%) and build
+  your own on an empty tile. Do the costs feel like the right weight against
+  what you earn mining? (Build agriculture: 1000 ore + 400 credits.)
+- Levelling timers (5 to 80 play-minutes): does "invest, fly off, it's done
+  when you're back" feel natural, or do you want a nudge when it finishes?
+- The holding bay and its rot: do you notice the spoiling word on F7? Is the
+  hourly shipping to the station (favor by proxy) welcome or too automatic?
+  (Shipping on the planet menu turns it off.)
+- F7 on its own key: Edge may show a caret-browsing prompt for F7 — tell me
+  if it does and I'll move it.
+
 ## Older, still unheard (Rounds 40–69)
 
 - Shadow (3.62/3.76/3.82): burns now shrink 15% each; blink works inside it.

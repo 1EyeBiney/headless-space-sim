@@ -498,9 +498,10 @@ Sound menu as of SPEC 3.45, not on a direct key any more.
 Phases 1, 2 and 3E are built. **Round 70 built the test harness and 3.22**
 (the gate and quadrant 2: `QUADRANTS` data, edge gates, a 12 s hydrogen-fare
 transit, Q2 with its own fields/ports, tug home through the gate). Phase 3's
-quadrant-2 track continues in SPEC.md order: 3.11 (ports, F4) → 3.12 (price
-levers) → 3.19 (planets as ports) → 3.20 (hauling) → 3.20b (contracts) →
-3.23b (planet grid + F7). Parked: 3.59b, 3.42, 3.47, and the Phase 3b
+quadrant-2 track is built: 3.11 (ports, F4), 3.19 (planets as ports,
+biomass), 3.12 (price levers), 3.20 (hauling), 3.20b (contracts with
+collateral), 3.23b (the planet grid + F7) — all Q2-only, all in index.html's
+ports/market/grid sections, all covered by `tests/suites/70_markets.js`. Parked: 3.59b, 3.42, 3.47, and the Phase 3b
 tutorials (3.17, which Brian leans toward doing before Q1). The 26-cell cube
 beyond Q1/Q2 (A.13) stays specced.
 

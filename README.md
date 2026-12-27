@@ -145,6 +145,21 @@ the deadline and it is repossessed and favor falls (buy it again at a shipyard).
 One contract per port; F4 lists the open ones and the time left. Delivering
 is just selling the good at that port.
 
+**The planet grid (Q2).** Landed on a Q2 planet, the first line of its menu is
+a three-by-three grid. Arrows move one tile and read it: kind, level, yours or
+the planet's, what it makes an hour, and what the next level costs. Enter opens
+a tile. A tile the planet built can be bought into ten percent at a time, up to
+half, and pays that share of its output. An empty tile can be built, as
+agriculture (biomass), industry (a refinery: Feed ore, get alloy) or economic
+(credits) — it is yours outright and out-grows a share at higher levels. Levelling
+costs resources and then a timer of play minutes: invest, fly off, it is done when
+you are back. Neighbours on an edge help: agriculture beside industry, economic
+beside agriculture, industry beside economic, +15% each. Output collects in the
+planet's holding bay, which fills and stops; a full bay left alone rots its
+biomass. An invested planet also ships its biomass to the station that serves it
+each hour, for favor. **F7** reads everything you hold, what is ready to collect
+first (H jumps headings, Escape closes).
+
 **Planets and biomass (Q2).** A planet in Q2 is a port, at planet scale: C
 within 3000 hails it, within 900 (Known favor) opens its transporter, and
 within 300 at a full stop (Trusted favor) lands you. Landed, you sell and buy
@@ -343,6 +358,7 @@ Right hand on the arrows, left hand on everything else.
 | 1-6 | Select a laser slot. Slots 1 and 2 start fitted with mining and rapid-pulse; slots 3-6 start empty until the station's Lasers shop fits one of four more families (rugged mining, fast fighter, rotary cannon, burst plasma) into them. Pressing a fitted slot's key again cycles among the levels you own, Shift+ the key cycles back. Higher levels are bought at the station with credits and alloy, and wear down with use until the shipyard repairs them. Switching or cycling takes a moment — you hear the mechanism work, longer for the heavier slots — and Space waits for it |
 | F2 | Ship status: the full reference, a heading per system — hull, shields, lasers (one block per fitted slot: level, damage, matchups, health — left and right cycle that slot's level within what you own, and the block re-reads with the new numbers), missiles, decoys, warp, reaction mass, thrusters, extractor, vacuum, tractor beam, sensor, repair crew, broken systems, cargo, modules, station access (your comm/transporter/docking ranges). H jumps between headings, a letter jumps to one, arrows read line by line |
 | F3 | Resources: ore, salvage, alloy, reaction mass, warp charge, hydrogen, credits, missiles, and decoys, each with what it's for |
+| F7 | Holdings: what you own on planets, what is ready to collect, and what it all makes per play-hour; H jumps headings |
 | F4 | Prices: what a station pays per unit for ore, salvage, alloy, hydrogen, and biomass (high, normal, or low against the base rate, with Wanted on what it wants). Q1's stations pay flat rates; from Q2, each port differs. In comms range it reads live; every other port reads as last seen, dated in play minutes |
 | Space | Fire the selected laser. Five ticks over five seconds, fire-and-forget — it can't be stopped once it starts. Harder up close. Two empty bursts overheat it |
 | F | Homing missile, 3 reaction mass a launch. Keep the target inside your missile zone for the whole flight |
