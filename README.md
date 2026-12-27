@@ -127,6 +127,16 @@ the ore's usual price plus a bonus, on its own clock, with its own
 best-time log in the run log. Selling ore is blocked while one is open,
 same as it is during the fixed delivery run above.
 
+**Hauling (Q2).** Every Q2 port both pays for goods and sells them. Buy
+lines name a price that is always above what the same port pays, so a round
+trip in one place loses; the profit is in the difference between ports. Enter
+buys as many as your credits and the hold allow. Selling a lot pushes that
+good's price down at that port — the Sell line names what the whole lot will
+really fetch — and buying raises it; the price drifts back over about ten
+play-minutes. Wanted goods saturate at half the rate; Allied standing pays 10%
+more and sells 10% cheaper. Hydrogen is sold only at the station that serves
+the gate. Q1's stations keep flat rates.
+
 **Planets and biomass (Q2).** A planet in Q2 is a port, at planet scale: C
 within 3000 hails it, within 900 (Known favor) opens its transporter, and
 within 300 at a full stop (Trusted favor) lands you. Landed, you sell and buy

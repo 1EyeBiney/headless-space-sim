@@ -391,6 +391,18 @@ var CFG_DEFAULTS = {
     planetTransporterRange: 900,
     planetLandRange: 300,
     planetHullRadius: 200,
+    // SPEC 3.12: the price levers. Selling raises a port's saturation for that
+    // category (the price falls); buying lowers it (a bought-out port pays more
+    // to restock); time pulls it back to neutral. At rest the price is base x
+    // (1 + bias) — saturation 0 — so every bias above is the price you meet.
+    satPerSale: 0.1,          // saturation per `satScale` units sold
+    satPerBuy: 0.1,           // ...and per `satScale` units bought (lowers it)
+    satDecayPerMin: 0.05,     // toward neutral, per play-minute on the game clock
+    satWantedRate: 0.5,       // a wanted category saturates at half the rate
+    satScale: { ore: 1000, salvage: 2, alloy: 2, hydrogen: 4, biomass: 20 },   // 10,000 ore ~ 20 salvage
+    satMin: -0.25, satMax: 1.0,
+    priceFactorMin: 0.5, priceFactorMax: 1.25,
+    alliedPriceMult: 1.1,     // Allied: the port pays 10% more and sells 10% cheaper
     buySpread: 1.25,          // SPEC 3.20: a port sells at its pay price x this, so a same-port round trip always loses
     biomassCredit: 15,
     priceHighAt: 1.1,
@@ -3181,6 +3193,7 @@ var HELP_SECTIONS = [
         function () { return 'Station Meridian also offers a timed delivery contract: clear the current Contested Zone, mine ' + CFG.demoOreGoal + ' ore at any field, and dock here with it — the ore\'s own price plus ' + CFG.contractCredits + ' credits, and its own best-time log, separate from the fixed Delivery run. Selling ore is blocked while one is open.'; },
         'Docked, the station menu opens, your hull, missiles, decoys, and warp tank are full, the beacons outside go quiet, and the ship is held until you undock — which puts you ' + CFG.undockDist + ' out, facing away, with the no-warp zone still to thrust clear of.',
         function () { return 'In Q2 a planet is a port too, at planet scale: C within ' + CFG.planetCommRange + ' hails it, within ' + CFG.planetTransporterRange + ' with Known favor opens its transporter, and within ' + CFG.planetLandRange + ' at a full stop with Trusted favor lands you. Landed, you sell and buy at the planet\'s own prices, repairs and reaction mass are free, the warp tank refills, and Launch lifts you clear. There is no armory and no shipyard: missiles, decoys and modules wait at a station. A planet pays well for salvage and hydrogen, little for ore, and SELLS biomass, weighing ' + CFG.cargoWeightBiomass + ' a unit in the hold. The station that serves the planet wants that biomass: carry it up and sell it for credits and a great deal of favor. The planet\'s hull is bigger too, so a fast approach costs hull.'; },
+        function () { return 'Prices move with what you do. Selling a lot of one good at a port pushes its price down for that good — the Sell line names what the whole lot will actually fetch, as an average a unit — and buying a good raises it; time pulls both back toward the resting price, about ten minutes to undo a heavy sale. A good the port wants saturates at half the rate. Allied standing pays ten percent more and sells ten percent cheaper. In Q2 every port also sells: Buy lines name the price, which is always above what the same port pays for the same good, so a round trip in one place loses and the profit is in the difference between ports. Enter buys as many as your credits and your hold allow. Hydrogen is sold only at the station that serves the gate.'; },
         function () { return 'F4 is the prices screen. Q1\'s two stations pay flat rates and have no market; from Q2 on, each station pays its own price per category — ore, salvage, alloy, hydrogen, biomass — spoken as a price a unit and the word high, normal, or low, with Wanted on what it wants. Selling a wanted good earns favor; selling anything else earns only credits. In comms range F4 reads that port live; every other port reads as last seen, dated in play minutes. Prices and Wants are also on the hail menus.'; },
         'The station menu sells your ore for credits, offers modules to fit to your ship, and undocks you. Up and down arrows browse it, Enter selects, Escape undocks from anywhere in the menu.',
         'Every module has a real effect, a price in credits, and a mass cost — no friction in space, so a heavier ship turns and thrusts a little slower for every module it carries. Fitted modules stay with you across sessions.',
@@ -8975,10 +8988,10 @@ function currentPortName() {
 var PORT_CATEGORIES = ['ore', 'salvage', 'alloy', 'hydrogen', 'biomass'];
 var PORTS = {
     'Station Quay':   { kind: 'station', serves: 'Planet C',
-                        wants: ['biomass'], sells: [],
+                        wants: ['biomass'], sells: ['ore', 'salvage', 'alloy', 'biomass'],
                         bias: { ore: 0.3, salvage: 0, alloy: 0, hydrogen: -0.2, biomass: 0.4 } },
     'Station Mercer': { kind: 'station', serves: 'Gate Left',
-                        wants: ['hydrogen'], sells: [],
+                        wants: ['hydrogen'], sells: ['ore', 'salvage', 'alloy', 'biomass', 'hydrogen'],   // hydrogen only where a gate is served
                         bias: { ore: -0.2, salvage: 0, alloy: -0.3, hydrogen: 0.4, biomass: 0 } },
     // SPEC 3.19: planets pay for salvage and hydrogen, little for ore, and
     // SELL biomass (the planet-to-orbit run). They want nothing themselves.
@@ -8998,7 +9011,7 @@ function cargoWeightOf(cat) {
          : cat === 'hydrogen' ? CFG.cargoWeightHydrogen : cat === 'biomass' ? CFG.cargoWeightBiomass : 0;
 }
 // What the port charges when the pilot buys (3.20's spread: always above what it pays).
-function buyUnitPrice(name, cat) { return sellUnitPrice(name, cat) * CFG.buySpread; }
+function buyUnitPrice(name, cat) { return restingPrice(name, cat) * CFG.buySpread / alliedMult(name); }
 function buyPlan(name, cat) {
     var price = buyUnitPrice(name, cat);
     var byCredits = Math.floor(profile.credits / price + 1e-9);
@@ -9018,6 +9031,7 @@ function buyDescFor(cat, poi) {
 function makeBuyItem(cat, getPoi) {
     return {
         label: 'Buy ' + cat,
+        visible: function () { var po = getPoi(); return !!(po && portSells(po.name, cat)); },
         desc: function () { return buyDescFor(cat, getPoi()); },
         ready: function () {
             var pl = buyPlan(getPoi().name, cat);
@@ -9035,7 +9049,8 @@ function buyCategory(cat, poi) {
     var pl = buyPlan(poi.name, cat);
     if (pl.units <= 0) return;
     profile.credits -= pl.cost;
-    profile.resources[cat] = (profile.resources[cat] || 0) + pl.units;
+    if (cat === 'ore') ore += pl.units; else profile.resources[cat] = (profile.resources[cat] || 0) + pl.units;
+    addSat(poi.name, cat, -CFG.satPerBuy / CFG.satScale[cat] * pl.units);   // SPEC 3.12: a bought-out port pays more to restock
     touchStationVisit(poi.name);
     saveProfile();
     say('Bought ' + pl.units + ' ' + cat + ' for ' + pl.cost + ' credits, ' + fmtPrice(pl.price) + ' a unit. Hold ' +
@@ -9049,12 +9064,54 @@ function basePrice(cat) {
          : CFG.biomassCredit;
 }
 function portWants(name, cat) { var d = PORTS[name]; return !!(d && d.wants.indexOf(cat) >= 0); }
-// What the port pays per unit when the pilot sells (3.12 will fold saturation in here).
-function sellUnitPrice(name, cat) {
-    var d = PORTS[name];
-    return basePrice(cat) * (1 + (d && d.bias[cat] || 0));
+// ---- the price levers (SPEC 3.12) ---------------------------------------------
+// Saturation lives on the port record (`sat`, `satT` per category), decays
+// lazily when read, and only exists for ports with a market (PORTS).
+function portRec(name) {
+    var q = currentQuadrant();
+    return (q && q.ports && q.ports[name]) || null;
 }
-function saleValue(name, cat, n) { return Math.floor(n * sellUnitPrice(name, cat) + 1e-9); }
+function satNow(name, cat) {
+    var port = portRec(name);
+    if (!port || !port.sat || !port.sat[cat]) return 0;
+    var s = port.sat[cat];
+    var mins = Math.max(0, (profile.clock - ((port.satT && port.satT[cat]) || profile.clock)) / 60);
+    var decay = CFG.satDecayPerMin * mins;
+    return s > 0 ? Math.max(0, s - decay) : Math.min(0, s + decay);
+}
+function addSat(name, cat, delta) {
+    var q = currentQuadrant();
+    if (!q || !PORTS[name]) return;
+    var port = ensurePort(q, name);
+    if (!port.sat) port.sat = {};
+    if (!port.satT) port.satT = {};
+    port.sat[cat] = clamp(satNow(name, cat) + delta, CFG.satMin, CFG.satMax);
+    port.satT[cat] = profile.clock;
+}
+function satFactor(sat) { return clamp(1 - sat, CFG.priceFactorMin, CFG.priceFactorMax); }
+function satPerUnitSold(name, cat) {
+    return CFG.satPerSale / CFG.satScale[cat] * (portWants(name, cat) ? CFG.satWantedRate : 1);
+}
+function alliedMult(name) { return PORTS[name] && favorTier(favorOf(name)) === 'allied' ? CFG.alliedPriceMult : 1; }
+// The price before anything moves it: base x (1 + bias) x saturation.
+function restingPrice(name, cat) {
+    var d = PORTS[name];
+    return basePrice(cat) * (1 + (d && d.bias[cat] || 0)) * (d ? satFactor(satNow(name, cat)) : 1);
+}
+// What the port pays per unit right now (the marginal price at the current saturation).
+function sellUnitPrice(name, cat) { return restingPrice(name, cat) * alliedMult(name); }
+// A whole lot is paid as the saturation climbs through it — so the Sell line
+// names what the lot will actually fetch, not the price of its first unit.
+function saleQuote(name, cat, n) {
+    if (n <= 0) return { value: 0, avg: sellUnitPrice(name, cat) };
+    if (!PORTS[name]) { var flat = n * basePrice(cat); return { value: Math.floor(flat + 1e-9), avg: basePrice(cat) }; }
+    var steps = Math.min(24, Math.max(1, Math.floor(n))), chunk = n / steps, total = 0;
+    var sat0 = satNow(name, cat), per = satPerUnitSold(name, cat);
+    var resting = basePrice(cat) * (1 + (PORTS[name].bias[cat] || 0)) * alliedMult(name);
+    for (var i = 0; i < steps; i++) total += chunk * resting * satFactor(sat0 + per * (i + 0.5) * chunk);
+    return { value: Math.floor(total + 1e-9), avg: total / n };
+}
+function saleValue(name, cat, n) { return saleQuote(name, cat, n).value; }
 function marketWord(name, cat) {
     var r = sellUnitPrice(name, cat) / basePrice(cat);
     return r >= CFG.priceHighAt ? 'high' : r <= CFG.priceLowAt ? 'low' : 'normal';
@@ -9069,8 +9126,8 @@ function sellDescFor(cat, poi) {
     var n = holdOf(cat);
     if (n <= 0) return 'No ' + catLabel(cat) + ' in the hold.';
     var name = poi && poi.name;
-    var line = 'Sell ' + n + ' ' + catLabel(cat) + ' for ' + saleValue(name, cat, n) + ' credits, ' +
-               fmtPrice(sellUnitPrice(name, cat)) + ' a unit';
+    var q = saleQuote(name, cat, n);
+    var line = 'Sell ' + n + ' ' + catLabel(cat) + ' for ' + q.value + ' credits, ' + fmtPrice(q.avg) + ' a unit';
     if (PORTS[name]) {
         var w = marketWord(name, cat);
         if (w !== 'normal') line += ', ' + w + ' here';
@@ -9101,6 +9158,11 @@ var STATION_ITEMS = [
     makeSellItem('alloy', function () { return docked.poi; }),
     makeSellItem('hydrogen', function () { return docked.poi; }),
     makeSellItem('biomass', function () { return docked.poi; }),
+    makeBuyItem('ore', function () { return docked.poi; }),
+    makeBuyItem('salvage', function () { return docked.poi; }),
+    makeBuyItem('alloy', function () { return docked.poi; }),
+    makeBuyItem('biomass', function () { return docked.poi; }),
+    makeBuyItem('hydrogen', function () { return docked.poi; }),
     PRICES_ITEM,
     { label: 'Modules',
       desc: function () {
@@ -9163,15 +9225,16 @@ function donateOreAt(poi) {
 function sellCategory(cat, poi) {
     var n = holdOf(cat);
     var name = poi.name;
-    var earned = saleValue(name, cat, n);
+    var quote = saleQuote(name, cat, n), earned = quote.value;
     if (cat === 'ore') ore = 0; else profile.resources[cat] = 0;
     profile.credits += earned;
     touchStationVisit(name);
     var counts = !PORTS[name] || portWants(name, cat);
     var favorGain = counts ? Math.floor(n / CFG.favorPerWantUnit[cat]) : 0;
     if (favorGain > 0) gainFavor(poi, favorGain);
+    addSat(name, cat, satPerUnitSold(name, cat) * n);   // SPEC 3.12: the lot pushes the price down
     saveProfile();
-    say('Sold ' + n + ' ' + cat + ' for ' + earned + ' credits, ' + fmtPrice(sellUnitPrice(name, cat)) +
+    say('Sold ' + n + ' ' + cat + ' for ' + earned + ' credits, ' + fmtPrice(quote.avg) +
         ' a unit. Balance ' + profile.credits + '.' + (favorGain > 0 ? ' +' + favorGain + ' favor.' : ''));
 }
 function sellResource(key, pricePerUnit, poi) { sellCategory(key, poi); }
@@ -9474,6 +9537,11 @@ var TRANSPORTER_ITEMS = [
     makeSellItem('alloy', function () { return hailMenu.poi; }),
     makeSellItem('hydrogen', function () { return hailMenu.poi; }),
     makeSellItem('biomass', function () { return hailMenu.poi; }),
+    makeBuyItem('ore', function () { return hailMenu.poi; }),
+    makeBuyItem('salvage', function () { return hailMenu.poi; }),
+    makeBuyItem('alloy', function () { return hailMenu.poi; }),
+    makeBuyItem('biomass', function () { return hailMenu.poi; }),
+    makeBuyItem('hydrogen', function () { return hailMenu.poi; }),
     PRICES_ITEM,
     { label: 'Buy reaction mass',
       desc: function () {
@@ -9507,7 +9575,7 @@ var TRANSPORTER_ITEMS = [
 // Which item list hailMenuKey/hailItemText are currently browsing.
 function activeHailItems() {
     var pl = hailMenu.poi && portIsPlanet(hailMenu.poi.name);
-    return hailMenu.tier === 'transporter' ? (pl ? PLANET_TRANSPORTER_ITEMS : TRANSPORTER_ITEMS) : (pl ? PLANET_COMM_ITEMS : COMM_ITEMS);
+    return visibleOnly(hailMenu.tier === 'transporter' ? (pl ? PLANET_TRANSPORTER_ITEMS : TRANSPORTER_ITEMS) : (pl ? PLANET_COMM_ITEMS : COMM_ITEMS));
 }
 
 // ---- Missions submenu (SPEC 2.17) ------------------------------------------
@@ -9842,7 +9910,8 @@ var PLANET_COMM_ITEMS = [
     DONATE_ORE_ITEM,
     { label: 'Close', desc: 'Break off the hail.', run: function () { closeHailMenu(); } }
 ];
-function activeStationItems() { return docked && docked.kind === 'planet' ? PLANET_ITEMS : STATION_ITEMS; }
+function visibleOnly(list) { return list.filter(function (it) { return !it.visible || it.visible(); }); }
+function activeStationItems() { return visibleOnly(docked && docked.kind === 'planet' ? PLANET_ITEMS : STATION_ITEMS); }
 
 function stationMenuIntro() {
     return (docked && docked.kind === 'planet' ? 'Planet menu. ' : 'Station menu. ') + 'Use up and down arrows to navigate and Enter to select. ' + stationItemText();
@@ -11462,6 +11531,7 @@ window.__sim = {
                                   version: profile.version, alloy: profile.resources.alloy,
                                   hydrogen: profile.resources.hydrogen,   // SPEC 3.84: was missing entirely
                                   biomass: profile.resources.biomass,
+                                  sat: (function () { var o = {}; var q = currentQuadrant(); if (q && q.ports) Object.keys(q.ports).forEach(function (n) { if (PORTS[n]) { o[n] = {}; PORT_CATEGORIES.forEach(function (c) { o[n][c] = Math.round(satNow(n, c) * 1000) / 1000; }); } }); return o; })(),
                                   cargo: { used: Math.round(cargoUsed() * 100) / 100, max: CFG.cargoMax },   // SPEC 3.14
                                   laserLevels: Object.assign({}, profile.laserLevels),
                                   laserHealth: Object.assign({}, profile.laserHealth) } : null,
@@ -11598,6 +11668,7 @@ window.__sim = {
         if (o && o.alloy !== undefined && profile) profile.resources.alloy = o.alloy;
         if (o && o.biomass !== undefined && profile) profile.resources.biomass = o.biomass;
         if (o && o.salvage !== undefined && profile) profile.resources.salvage = o.salvage;
+        if (o && o.cfg) Object.assign(CFG, o.cfg);   // test hook: tune a CFG number for one page (rebuilt by applyTier)
         if (o && o.hydrogen !== undefined && profile) profile.resources.hydrogen = o.hydrogen;   // SPEC 3.79 test hook
         if (o && o.laserHealth && profile) Object.assign(profile.laserHealth, o.laserHealth);
         if (o && o.laserLevels && profile) Object.assign(profile.laserLevels, o.laserLevels);

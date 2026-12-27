@@ -45,6 +45,17 @@ what feels wrong and I'll tune it in `CFG`.
   generous? Biomass weighs 5, so 4,000 fills the hold — does that matter?
 - A planet's hull is 200 now: does a collision feel fair?
 
+**3.12 + 3.20 — price levers and hauling** (Q2)
+- Sell a pile of one good at a port and listen to the next Sell line: does the
+  drop feel like a real consequence without feeling punishing? Alloy and
+  salvage are very sensitive (10 alloy halves the price) — too harsh?
+- Does "Sell 100 alloy for 2000 credits, 20 a unit" (the average over the lot)
+  read clearly? Is ten minutes the right recovery?
+- Run a haul: buy alloy at Mercer (17.5), sell at Quay (20); buy biomass at
+  Planet C, sell at Quay. Is the profit worth the flight? Is the buy/sell
+  spread (25%) about right?
+- Buy lines hide where a port doesn't sell; only Mercer sells hydrogen.
+
 ## Older, still unheard (Rounds 40–69)
 
 - Shadow (3.62/3.76/3.82): burns now shrink 15% each; blink works inside it.

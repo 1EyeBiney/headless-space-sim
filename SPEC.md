@@ -10752,3 +10752,38 @@ range, price and bias is a placeholder.
   empty-hold sale used to say "Sold 0").
 - F4 lists planets (live in range, last-seen otherwise) with a "Sells at"
   clause; F1 and README updated.
+
+## Round 71 (continued) — 3.12 DONE (the price levers) and 3.20 DONE (hauling)
+
+Machine-tested only (`70_markets.js`, now 22 tests; full suite 103); every
+number is a placeholder. Deviations from the spec text, on purpose:
+- **Neutral saturation is 0 and means x1.0**, not x1.5 as the spec's
+  `clamp(1.5 - sat, 0.5, 1.5)` literally reads — that would have made every
+  untouched port pay 50% over its bias, contradicting 3.11's own numbers.
+  The factor is `clamp(1 - sat, 0.5, 1.25)`; saturation lives in
+  [-0.25, 1.0] and is pulled toward 0 at 0.05 per play-minute (lazily, on
+  read, from the game clock). A heavily sold category takes about ten
+  minutes to recover half its drop.
+- **Scale per category** (`satScale`: units that move saturation by 0.1):
+  ore 1000, salvage 2, alloy 2, hydrogen 4, biomass 20 — so 10,000 ore and 20
+  salvage both push it by 1.0, as the spec asked. A wanted category uses half
+  the rate. That makes alloy and salvage very sensitive (10 alloy halves the
+  price): flagged for Brian's ear.
+- **A sale is paid as the saturation climbs through the lot** (24-step
+  integral): the Sell line and the sale message both name the average a unit
+  and the credits the whole lot fetches. Buying uses the marginal price at
+  the start of the lot and lowers saturation after (a bought-out port pays
+  more to restock and charges more to sell).
+- Allied x1.1 pays, /1.1 sells (PORTS only). Q1's flat stations never
+  saturate. `state().economy.sat` exposes it; `poke({cfg:{...}})` is a new
+  generic test hook (the 3.11/3.19 tests switch the levers off with it).
+- **3.20:** Quay and Mercer sell ore, salvage, alloy and biomass; hydrogen
+  only at Mercer (it serves the gate). Planets sell only biomass. Buy lines
+  appear only where the port sells (`visible()` filter on the hail and
+  station menus, so Q1's menus are unchanged). Buy ore adds to the ore hold
+  and counts against the 20,000 cap like everything else. F4 lines gained
+  "Sells at X." Tests: a haul (Mercer 17.5 -> Quay 20) turns 1750 into
+  2000 while the same-port return pays 14; hydrogen buyable at Mercer only;
+  the hold cap stops a 20,000 ore buy exactly full.
+- Not built from 3.20's text: the delivery run's "no hauling" note needs
+  nothing (it has one port and no Buy line).

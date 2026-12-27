@@ -9,8 +9,9 @@ async function sector(p) {
     await p.poke({ beacons: 'off', mute: true });
     await p.step(0.3);
 }
-async function toQ2(p) {
+async function toQ2(p, keepSat) {
     await sector(p);
+    if (!keepSat) await p.poke({ cfg: { satPerSale: 0, satPerBuy: 0 } });   // the 3.11 tests read base prices; 3.12's own tests keep the levers on
     await p.poke({ favor: { name: 'Station Two', value: 10 }, hydrogen: 30 });
     await p.poke({ selectByName: 'Jump Gate' });
     await p.eval('window.__sim.warpToSelected(300)');
@@ -296,5 +297,164 @@ module.exports = [
         t.ok(/Planet D, in range\. Wants nothing\./.test(j), 'planet D live in F4: ' + j);
         t.ok(/Biomass\. Pays 9 a unit, low\. Sells at 11\.25\./.test(j), 'D sells biomass cheaply: ' + j);
         await p.key('Escape');
+    } },
+
+    // ------------------------------------------------------------ 3.12 levers
+    { name: 'selling a lot pushes the price down, the Sell line is honest about it, and time pulls it back', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p, true);
+        await p.poke({ favor: { name: 'Planet C', value: 20 }, salvage: 4 });
+        await p.poke({ selectByName: 'Planet C' });
+        await p.eval('window.__sim.warpToSelected(700)');
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.key('c');
+        let l = await menuTo(p, 'Sell salvage');
+        // 4 salvage lifts saturation 0 -> 0.2; the lot fetches the average of 1.0 and 0.8 of 42
+        t.ok(/Sell 4 salvage for 151 credits, 37\.8 a unit, high here\./.test(l), 'quote: ' + l);
+        await p.key('Enter');
+        t.ok(/Sold 4 salvage for 151 credits, 37\.8 a unit/.test(await p.lastSaid()), await p.lastSaid());
+        t.near((await p.state()).economy.sat['Planet C'].salvage, 0.2, 0.005, 'saturation rose by 0.2');
+        // the next lot is worse: 4 more starts at 0.2
+        await p.poke({ salvage: 4 });
+        l = await menuTo(p, 'Sell salvage');
+        t.ok(/Sell 4 salvage for 117 credits, 29\.4 a unit/.test(l), 'second lot is cheaper (0.2 -> 0.4): ' + l);
+        // ten play-minutes later it has drifted back to neutral (0.2 - 0.5 -> 0)
+        const c = (await p.state()).clock;
+        await p.poke({ clock: c + 600 });
+        t.eq((await p.state()).economy.sat['Planet C'].salvage, 0, 'back to neutral after ten minutes');
+        await p.key('Tab');
+        l = await p.lastSaid();
+        t.ok(/Sell 4 salvage for 151 credits/.test(l), 'price recovered: ' + l);
+    } },
+
+    { name: 'a wanted category saturates at half the rate', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p, true);
+        await hail(p, 'Station Mercer', 20);
+        await p.poke({ hydrogen: 4, alloy: 2 });
+        await menuTo(p, 'Sell hydrogen'); await p.key('Enter');
+        await menuTo(p, 'Sell alloy'); await p.key('Enter');
+        const sat = (await p.state()).economy.sat['Station Mercer'];
+        t.near(sat.hydrogen, 0.05, 0.005, 'hydrogen is wanted here: 4 units / scale 4 x 0.1 x 0.5');
+        t.near(sat.alloy, 0.1, 0.005, 'alloy is not: 2 units / scale 2 x 0.1');
+    } },
+
+    { name: 'buying lowers saturation, so a bought-out port charges more to restock', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p, true);
+        await p.poke({ favor: { name: 'Planet C', value: 20 }, credits: 1000, ore: 0 });
+        await p.poke({ selectByName: 'Planet C' });
+        await p.eval('window.__sim.warpToSelected(700)');
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.key('c');
+        let l = await menuTo(p, 'Buy biomass');
+        t.ok(/at 13\.13 a unit/.test(l), 'first price: ' + l);
+        await p.key('Enter');
+        const sat = (await p.state()).economy.sat['Planet C'].biomass;
+        t.near(sat, -0.25, 0.001, 'bought 76: 76/20 x 0.1 = -0.38, floored at -0.25');
+        await p.poke({ credits: 1000 });
+        l = await menuTo(p, 'Buy biomass');
+        t.ok(/at 16\.41 a unit/.test(l), 'second price is higher (x1.25): ' + l);
+    } },
+
+    { name: 'Allied standing pays 10% more and sells 10% cheaper', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p, true);
+        await p.poke({ favor: { name: 'Planet C', value: 80 }, salvage: 1, credits: 1000 });
+        await p.poke({ selectByName: 'Planet C' });
+        await p.eval('window.__sim.warpToSelected(700)');
+        await p.eval('window.__sim.faceSelected()');
+        await p.step(0.2);
+        await p.key('c');
+        let l = await menuTo(p, 'Sell salvage');
+        t.ok(/Sell 1 salvage for 45 credits, 45\.05 a unit/.test(l), 'salvage 30 x 1.4 x 1.1, less the lot\'s own push: ' + l);
+        l = await menuTo(p, 'Buy biomass');
+        t.ok(/at 11\.93 a unit/.test(l), 'biomass 10.5 x 1.25 / 1.1: ' + l);
+    } },
+
+    { name: 'Q1 never saturates: the same sale pays the same twice', fn: async function (t) {
+        const p = t.page;
+        await sector(p);
+        await hail(p, 'Station Meridian', 20);
+        await p.poke({ alloy: 50 });
+        let l = await menuTo(p, 'Sell alloy');
+        t.ok(/Sell 50 alloy for 1000 credits, 20 a unit/.test(l), l);
+        await p.key('Enter');
+        await p.poke({ alloy: 50 });
+        l = await menuTo(p, 'Sell alloy');
+        t.ok(/Sell 50 alloy for 1000 credits, 20 a unit/.test(l), 'second: ' + l);
+    } },
+
+    { name: 'F4 words follow the levers: dump a good and the port reads low', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p, true);
+        await hail(p, 'Station Quay', 20);
+        await p.poke({ alloy: 10 });                 // Quay alloy is neutral: 20 a unit, 'normal'
+        await menuTo(p, 'Sell alloy'); await p.key('Enter');   // sat 0.5 -> the price is half of base
+        await menuTo(p, 'Prices'); await p.key('Enter');
+        const lines = [];
+        for (let i = 0; i < 8; i++) { await p.key('ArrowDown'); lines.push(await p.lastSaid()); }
+        t.ok(/Alloy\. Pays 10 a unit, low\./.test(lines.join(' | ')), lines.join(' | '));
+    } },
+
+    // ------------------------------------------------------------ 3.20 hauling
+    { name: 'a haul makes money when ports\' biases oppose, and a same-port round trip always loses', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);     // levers off: this is the bias/spread arithmetic
+        // Alloy: Mercer pays 14 and sells at 17.5; Quay pays 20.
+        await p.poke({ credits: 1750, alloy: 0, ore: 0 });
+        await hail(p, 'Station Mercer', 20);
+        let l = await menuTo(p, 'Buy alloy');
+        t.ok(/Buy alloy at 17\.5 a unit\. You can buy 100 for 1750 credits/.test(l), 'buy line: ' + l);
+        await p.key('Enter');
+        t.ok(/Bought 100 alloy for 1750 credits, 17\.5 a unit/.test(await p.lastSaid()), await p.lastSaid());
+        t.eq((await p.state()).economy.alloy, 100, 'in the hold');
+        // same-port: selling it straight back at Mercer pays 14 — a loss
+        l = await menuTo(p, 'Sell alloy');
+        t.ok(/Sell 100 alloy for 1400 credits, 14 a unit/.test(l), 'same port loses 350: ' + l);
+        await p.key('Escape');
+        // across: Quay pays 20
+        await hail(p, 'Station Quay', 20);
+        l = await menuTo(p, 'Sell alloy');
+        t.ok(/Sell 100 alloy for 2000 credits, 20 a unit/.test(l), 'Quay pays 20: ' + l);
+        await p.key('Enter');
+        t.eq((await p.state()).economy.credits, 2000, 'the haul turned 1750 into 2000');
+    } },
+
+    { name: 'hydrogen is sold only at a port that serves a gate, and everything is bought into the hold cap', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ credits: 100000, hydrogen: 0, ore: 0, alloy: 0 });
+        await hail(p, 'Station Quay', 20);
+        const seen = [];
+        for (let i = 0; i < 24; i++) { await p.key('ArrowDown'); seen.push(await p.lastSaid()); }
+        t.ok(!/Buy hydrogen/.test(seen.join('|')), 'Quay has no hydrogen to sell');
+        t.ok(/Buy ore/.test(seen.join('|')) && /Buy alloy/.test(seen.join('|')) && /Buy biomass/.test(seen.join('|')), 'but sells ore, alloy, biomass');
+        await p.key('Escape');
+        await hail(p, 'Station Mercer', 20);
+        let l = await menuTo(p, 'Buy hydrogen');
+        t.ok(/Buy hydrogen at 43\.75 a unit/.test(l), 'Mercer sells hydrogen: ' + l);
+        // fill the hold with ore: 20000 ore weighs 20000
+        l = await menuTo(p, 'Buy ore');
+        t.ok(/You can buy 20000 for \d+ credits, filling the hold/.test(l), 'the hold caps the buy: ' + l);
+        await p.key('Enter');
+        t.eq((await p.state()).economy.cargo.used, 20000, 'exactly full');
+        l = await menuTo(p, 'Buy alloy');
+        t.ok(/Hold full\./.test(l), 'and then nothing more: ' + l);
+    } },
+
+    { name: 'F4 and Buy lines name the spread: the port sells above what it pays', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await hail(p, 'Station Quay', 20);
+        await menuTo(p, 'Prices'); await p.key('Enter');
+        const lines = [];
+        for (let i = 0; i < 8; i++) { await p.key('ArrowDown'); lines.push(await p.lastSaid()); }
+        const j = lines.join(' | ');
+        t.ok(/Ore\. Pays 0\.13 a unit, high\. Sells at 0\.16\./.test(j), j);
+        t.ok(/Alloy\. Pays 20 a unit, normal\. Sells at 25\./.test(j), j);
+        t.ok(/Hydrogen\. Pays 20 a unit, low\.(?! Sells)/.test(j), 'no Sells clause where it does not sell: ' + j);
     } },
 ];
