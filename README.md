@@ -137,6 +137,14 @@ play-minutes. Wanted goods saturate at half the rate; Allied standing pays 10%
 more and sells 10% cheaper. Hydrogen is sold only at the station that serves
 the gate. Q1's stations keep flat rates.
 
+**Contracts (Q2).** A station that wants a good will contract for it (Contracts
+on the hail menu): deliver the stated amount within 40 play-minutes and it
+pays 1.5 times the price on the day you accepted, plus favor. Put up one
+fitted module as collateral — the cheapest that nothing else depends on. Miss
+the deadline and it is repossessed and favor falls (buy it again at a shipyard).
+One contract per port; F4 lists the open ones and the time left. Delivering
+is just selling the good at that port.
+
 **Planets and biomass (Q2).** A planet in Q2 is a port, at planet scale: C
 within 3000 hails it, within 900 (Known favor) opens its transporter, and
 within 300 at a full stop (Trusted favor) lands you. Landed, you sell and buy

@@ -31,7 +31,7 @@ async function hail(p, name, favor) {
 }
 // Walk the open hail menu to the item whose spoken text starts with `label`.
 async function menuTo(p, label) {
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 30; i++) {
         const l = await p.lastSaid();
         if (new RegExp('^(.*\\. )?' + label).test(l) && l.indexOf(label) >= 0 && (l.indexOf(label) === 0 || l.indexOf('. ' + label) >= 0)) return l;
         await p.key('ArrowDown');
@@ -456,5 +456,104 @@ module.exports = [
         t.ok(/Ore\. Pays 0\.13 a unit, high\. Sells at 0\.16\./.test(j), j);
         t.ok(/Alloy\. Pays 20 a unit, normal\. Sells at 25\./.test(j), j);
         t.ok(/Hydrogen\. Pays 20 a unit, low\.(?! Sells)/.test(j), 'no Sells clause where it does not sell: ' + j);
+    } },
+
+    // ------------------------------------------------------------ 3.20b contracts
+    { name: 'a contract needs collateral, names it, and refuses a second at the same port', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ upgrades: [] });
+        await hail(p, 'Station Quay', 20);
+        let l = await menuTo(p, 'Contracts'); await p.key('Enter');
+        l = await p.lastSaid();
+        t.ok(/Deliver 100 biomass here within 40 minutes, paying 1\.5 times/.test(l) && /nothing is fitted to put up/.test(l), 'no collateral: ' + l);
+        await p.key('Enter');
+        t.ok(/Fit a module first/.test(await p.lastSaid()), await p.lastSaid());
+        t.eq((await p.state()).economy.orders.length, 0, 'nothing opened');
+        await p.poke({ upgrades: ['warp_tank', 'core_cooling'] });
+        await p.key('Escape');   // back out of the contracts submenu
+        await menuTo(p, 'Contracts'); await p.key('Enter');
+        l = await p.lastSaid();
+        t.ok(/Collateral: your core cooling upgrade, repossessed if you fail/.test(l), 'cheapest module offered: ' + l);
+        await p.key('Enter');
+        t.ok(/Contract accepted\. Deliver 100 biomass to Station Quay within 40 minutes for 31\.5 a unit\. Your core cooling upgrade is the collateral\./.test(await p.lastSaid()), await p.lastSaid());
+        const o = (await p.state()).economy.orders;
+        t.eq(o.length, 1, 'one open'); t.eq(o[0].collateral, 'core_cooling', 'collateral recorded');
+        await p.key('Enter');
+        t.ok(/^Contract at Station Quay: deliver 100 biomass/.test(await p.lastSaid()), 'a second is just the status: ' + await p.lastSaid());
+        t.eq((await p.state()).economy.orders.length, 1, 'still one');
+    } },
+
+    { name: 'delivering on time pays 1.5x the price at acceptance, wanted-sale favor, and keeps the module', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ upgrades: ['warp_tank'], credits: 0 });
+        await hail(p, 'Station Quay', 20);
+        await menuTo(p, 'Contracts'); await p.key('Enter'); await p.key('Enter');
+        await p.key('Escape');
+        await p.poke({ cfg: { satPerSale: 0 }, biomass: 130 });
+        const f0 = (await port(p, 'Station Quay')).favor;
+        let l = await menuTo(p, 'Sell biomass');
+        t.ok(/Sell 130 biomass: 100 under your contract for 3150 credits, the other 30 for 630/.test(l), 'delivery quote: ' + l);
+        await p.key('Enter');
+        l = await p.lastSaid();
+        t.ok(/Contract delivered! Sold 130 biomass for 3780 credits/.test(l) && /\+65 favor/.test(l), l);
+        const s = await p.state();
+        t.eq(s.economy.orders.length, 0, 'the contract closed');
+        t.eq(s.economy.credits, 3780, 'paid');
+        t.ok(s.economy.modules.indexOf('warp_tank') >= 0, 'collateral kept');
+    } },
+
+    { name: 'short of the quantity, a sale is just a sale and the contract stays open', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ upgrades: ['warp_tank'] });
+        await hail(p, 'Station Quay', 20);
+        await menuTo(p, 'Contracts'); await p.key('Enter'); await p.key('Enter'); await p.key('Escape');
+        await p.poke({ biomass: 40 });
+        const l = await menuTo(p, 'Sell biomass');
+        t.ok(/^Sell biomass\. The contract needs 100\. Sell 40 biomass for/.test(l), l);
+        await p.key('Enter');
+        t.eq((await p.state()).economy.orders.length, 1, 'contract still open');
+    } },
+
+    { name: 'missing the deadline repossesses exactly the collateral, rebuilds CFG, and costs favor', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ upgrades: ['warp_tank', 'cargo_bay'] });
+        await hail(p, 'Station Quay', 20);
+        await menuTo(p, 'Contracts'); await p.key('Enter'); await p.key('Enter');
+        const col = (await p.state()).economy.orders[0].collateral;
+        t.eq(col, 'warp_tank', 'cheapest leaf: the warp tank at 450 beats the cargo bay at 500');
+        await p.key('Escape'); await p.key('Escape');
+        const f0 = (await port(p, 'Station Quay')).favor;
+        const c = (await p.state()).clock;
+        await p.poke({ clock: c + 41 * 60 });
+        await p.step(1.2);
+        await p.wait(1000);
+        const s = await p.state();
+        t.eq(s.economy.orders.length, 0, 'the contract is gone');
+        t.ok(s.economy.modules.indexOf('warp_tank') < 0 && s.economy.modules.indexOf('cargo_bay') >= 0, 'only the collateral lost: ' + JSON.stringify(s.economy.modules));
+        t.eq((await port(p, 'Station Quay')).favor, f0 - 10, 'favor fell by favorFail');
+        t.ok(/Contract at Station Quay failed\. Your auxiliary warp tank was repossessed/.test((await p.said()).join(' | ')), 'and says so');
+    } },
+
+    { name: 'collateral is never a module another fitted module depends on', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ upgrades: ['tractor_1', 'tractor_2'] });
+        await hail(p, 'Station Quay', 20);
+        await menuTo(p, 'Contracts'); await p.key('Enter');
+        t.ok(/Collateral: your tractor beam II,/.test(await p.lastSaid()), 'the top of the chain: ' + await p.lastSaid());
+    } },
+
+    { name: 'F4 lists an open contract with the time left', fn: async function (t) {
+        const p = t.page;
+        await toQ2(p);
+        await p.poke({ upgrades: ['warp_tank'] });
+        await hail(p, 'Station Mercer', 20);
+        await menuTo(p, 'Contracts'); await p.key('Enter'); await p.key('Enter'); await p.key('Escape'); await p.key('Escape');
+        await p.clearSaid(); await p.key('F4'); await p.key('ArrowDown');
+        t.ok(/^Contract at Station Mercer: deliver 15 hydrogen, 40 minutes left, pays \d+(\.\d+)? a unit\. Collateral: your auxiliary warp tank\./.test(await p.lastSaid()), await p.lastSaid());
     } },
 ];

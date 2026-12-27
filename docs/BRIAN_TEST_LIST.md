@@ -56,6 +56,15 @@ what feels wrong and I'll tune it in `CFG`.
   spread (25%) about right?
 - Buy lines hide where a port doesn't sell; only Mercer sells hydrogen.
 
+**3.20b — contracts with collateral** (Q2, hail menu > Contracts)
+- Does the offer read well ("Deliver 100 biomass here within 40 minutes...
+  Collateral: your core cooling upgrade...")? Is 40 minutes enough/too much
+  to fetch 100 biomass and fly back? Is 1.5x too generous?
+- The collateral is picked for you (cheapest module nothing depends on). Do
+  you want to choose it yourself?
+- Let one lapse on purpose: does losing a module feel fair, and is the
+  repossession message clear? (Buy it back at a shipyard.)
+
 ## Older, still unheard (Rounds 40–69)
 
 - Shadow (3.62/3.76/3.82): burns now shrink 15% each; blink works inside it.

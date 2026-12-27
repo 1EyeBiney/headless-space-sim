@@ -10787,3 +10787,31 @@ number is a placeholder. Deviations from the spec text, on purpose:
   the hold cap stops a 20,000 ore buy exactly full.
 - Not built from 3.20's text: the delivery run's "no hauling" note needs
   nothing (it has one port and no Buy line).
+
+## Round 71 (continued) — 3.20b DONE (contracts with collateral)
+
+Machine-tested only (6 more tests; full suite 109). Built from the spec with
+the goods that exist today (the trade goods of A.9 don't yet): a **station's
+first wanted good** is the contract (Quay: 100 biomass; Mercer: 15 hydrogen;
+`CFG.orderQty`), within `orderDeadlineMin` 40 play-minutes, paid at
+`orderMult` 1.5 x the marginal price at acceptance (a later market move does
+not touch it).
+- `profile.orders` (migration-safe default `[]`): `{quad, port, good, qty,
+  unit, deadline, collateral}`; one per port. Contracts is a hail-menu line
+  (comms and transporter, hidden where no offer exists — planets, Q1) that
+  opens a small submenu: it reads the offer and names the collateral; Enter
+  accepts, Escape declines; no fitted module refuses with "Fit a module first".
+- **Collateral** = the cheapest fitted module that no other fitted module
+  `requires` (so a tractor II chain loses II, never I). Never a laser slot.
+- **Delivery is a Sell** of the contracted good there: at least `qty` units
+  pays `qty x unit x 1.5` and the rest sells at the market; favor as a wanted
+  sale; "Contract delivered!". Under `qty` it is a plain sale and the
+  contract stays open (the Sell line says "The contract needs N").
+- **Failure** (`checkOrders`, once a second in the sector, and on hail and
+  dock): the collateral is stripped from `profile.upgrades`, `applyTier()`
+  rebuilds CFG, `favorFail` 10 comes off the port's favor (floor respected),
+  and a delayed say reports it. The clock is the game clock — a tug does
+  not pause it. F4 lists open contracts first, with minutes left.
+- New test hook `poke({upgrades:[ids]})`. F1 and README updated.
+- Not built: the contracted good being a trade good (A.9), a deadline that
+  scales with distance, choosing which module to put up.

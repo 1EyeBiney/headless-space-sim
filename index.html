@@ -403,6 +403,12 @@ var CFG_DEFAULTS = {
     satMin: -0.25, satMax: 1.0,
     priceFactorMin: 0.5, priceFactorMax: 1.25,
     alliedPriceMult: 1.1,     // Allied: the port pays 10% more and sells 10% cheaper
+    // SPEC 3.20b: contracts with collateral — a port's standing order for its
+    // wanted good, paid at orderMult x the price when accepted, secured by one
+    // fitted module that is repossessed if the deadline passes.
+    orderMult: 1.5,
+    orderDeadlineMin: 40,
+    orderQty: { ore: 3000, salvage: 20, alloy: 40, hydrogen: 15, biomass: 100 },
     buySpread: 1.25,          // SPEC 3.20: a port sells at its pay price x this, so a same-port round trip always loses
     biomassCredit: 15,
     priceHighAt: 1.1,
@@ -919,6 +925,8 @@ function defaultProfile() {
              // Frontier exists.
              clock: 0, missionCooldownUntil: { escort: 0, defend: 0, contract: 0, distress: 0 },
              quadrants: {}, quadrantId: 'home',
+             orders: [],   // SPEC 3.20b: open contracts with collateral
+
              boards: boards };
 }
 
@@ -990,6 +998,7 @@ function loadProfile() {
     });
     if (!profile.quadrants || typeof profile.quadrants !== 'object') profile.quadrants = {};
     if (typeof profile.quadrantId !== 'string') profile.quadrantId = 'home';
+    if (!Array.isArray(profile.orders)) profile.orders = [];   // SPEC 3.20b
     // v4 -> v5 (SPEC 3.28): the timed contract's own run log — a plain
     // backfill, same shape as `runs`' own guard above.
     if (!Array.isArray(profile.contractRuns)) profile.contractRuns = [];
@@ -3194,6 +3203,7 @@ var HELP_SECTIONS = [
         'Docked, the station menu opens, your hull, missiles, decoys, and warp tank are full, the beacons outside go quiet, and the ship is held until you undock — which puts you ' + CFG.undockDist + ' out, facing away, with the no-warp zone still to thrust clear of.',
         function () { return 'In Q2 a planet is a port too, at planet scale: C within ' + CFG.planetCommRange + ' hails it, within ' + CFG.planetTransporterRange + ' with Known favor opens its transporter, and within ' + CFG.planetLandRange + ' at a full stop with Trusted favor lands you. Landed, you sell and buy at the planet\'s own prices, repairs and reaction mass are free, the warp tank refills, and Launch lifts you clear. There is no armory and no shipyard: missiles, decoys and modules wait at a station. A planet pays well for salvage and hydrogen, little for ore, and SELLS biomass, weighing ' + CFG.cargoWeightBiomass + ' a unit in the hold. The station that serves the planet wants that biomass: carry it up and sell it for credits and a great deal of favor. The planet\'s hull is bigger too, so a fast approach costs hull.'; },
         function () { return 'Prices move with what you do. Selling a lot of one good at a port pushes its price down for that good — the Sell line names what the whole lot will actually fetch, as an average a unit — and buying a good raises it; time pulls both back toward the resting price, about ten minutes to undo a heavy sale. A good the port wants saturates at half the rate. Allied standing pays ten percent more and sells ten percent cheaper. In Q2 every port also sells: Buy lines name the price, which is always above what the same port pays for the same good, so a round trip in one place loses and the profit is in the difference between ports. Enter buys as many as your credits and your hold allow. Hydrogen is sold only at the station that serves the gate.'; },
+        function () { return 'A Q2 station that wants a good will offer a contract for it: Contracts on the hail menu. Deliver the stated amount within forty play minutes and it pays one and a half times the price on the day you accepted, plus favor as a wanted sale. Fail, and the collateral — one fitted module, the cheapest nothing else depends on — is repossessed and favor falls; you buy the module again at a shipyard. One contract per port. F4 lists open contracts and the time left. A tug does not pause the clock. Delivering is just selling the good at that port.'; },
         function () { return 'F4 is the prices screen. Q1\'s two stations pay flat rates and have no market; from Q2 on, each station pays its own price per category — ore, salvage, alloy, hydrogen, biomass — spoken as a price a unit and the word high, normal, or low, with Wanted on what it wants. Selling a wanted good earns favor; selling anything else earns only credits. In comms range F4 reads that port live; every other port reads as last seen, dated in play minutes. Prices and Wants are also on the hail menus.'; },
         'The station menu sells your ore for credits, offers modules to fit to your ship, and undocks you. Up and down arrows browse it, Enter selects, Escape undocks from anywhere in the menu.',
         'Every module has a real effect, a price in credits, and a mass cost — no friction in space, so a heavier ship turns and thrusts a little slower for every module it carries. Fitted modules stay with you across sessions.',
@@ -8448,6 +8458,7 @@ function buildPriceLines(focusName) {
         });
         return lines;
     }
+    profile.orders.filter(function (o) { return o.quad === profile.quadrantId; }).forEach(function (o) { lines.push(orderLine(o)); });
     var q = currentQuadrant();
     stationRows.forEach(function (r) {
         var live = focusName === r.name;
@@ -8502,6 +8513,96 @@ function priceScreenKey(lname) {
     } else {
         say('Up and down arrows read prices, Escape closes.');
     }
+}
+
+// ---- contracts with collateral (SPEC 3.20b) --------------------------------
+// A station that wants a good will contract for it: deliver `qty` here by the
+// deadline and it pays orderMult x the price at acceptance; fail and the one
+// fitted module you put up is repossessed. The deadline rides the game clock
+// (a tug does not pause it). One open contract per port.
+function orderAt(name, quad) {
+    var q = quad || profile.quadrantId;
+    return profile.orders.filter(function (o) { return o.port === name && o.quad === q; })[0] || null;
+}
+function orderOffer(name) {
+    var d = PORTS[name];
+    if (!d || d.kind !== 'station' || !d.wants.length) return null;
+    var cat = d.wants[0], qty = CFG.orderQty[cat], unit = sellUnitPrice(name, cat);
+    return { good: cat, qty: qty, unit: unit, pay: Math.floor(qty * unit * CFG.orderMult) };
+}
+// The cheapest fitted module that no other fitted module depends on — the
+// one a pilot can lose without breaking a chain (a tractor II needs a tractor I).
+function collateralChoice() {
+    var owned = ownedModules(), best = null;
+    owned.forEach(function (id) {
+        var m = moduleById(id);
+        if (!m) return;
+        var needed = owned.some(function (o2) { var m2 = moduleById(o2); return m2 && m2.requires === id; });
+        if (needed) return;
+        if (!best || m.cost < best.cost) best = m;
+    });
+    return best;
+}
+function orderMinutesLeft(o) { return Math.max(0, Math.ceil((o.deadline - profile.clock) / 60)); }
+function orderLine(o) {
+    return 'Contract at ' + o.port + ': deliver ' + o.qty + ' ' + o.good + ', ' + orderMinutesLeft(o) +
+           ' minutes left, pays ' + fmtPrice(o.unit * CFG.orderMult) + ' a unit. Collateral: your ' + moduleById(o.collateral).name + '.';
+}
+function offerText(name) {
+    var o = orderAt(name);
+    if (o) return orderLine(o);
+    var off = orderOffer(name);
+    if (!off) return name + ' offers no contracts.';
+    var col = collateralChoice();
+    return 'Deliver ' + off.qty + ' ' + off.good + ' here within ' + CFG.orderDeadlineMin + ' minutes, paying ' +
+           CFG.orderMult + ' times today\'s price, ' + fmtPrice(off.unit * CFG.orderMult) + ' a unit. ' +
+           (col ? 'Collateral: your ' + col.name + ', repossessed if you fail. Enter accepts, Escape declines.'
+                : 'Collateral required, and nothing is fitted to put up. Fit a module first.');
+}
+function acceptOrder(name) {
+    var off = orderOffer(name), col = collateralChoice();
+    if (orderAt(name)) { say(orderLine(orderAt(name))); return; }
+    if (!off) { say(name + ' offers no contracts.'); return; }
+    if (!col) { SIM.cues.play('refusal_dud'); say('Collateral required, and nothing is fitted to put up. Fit a module first.'); return; }
+    profile.orders.push({ quad: profile.quadrantId, port: name, good: off.good, qty: off.qty, unit: off.unit,
+                          deadline: profile.clock + CFG.orderDeadlineMin * 60, collateral: col.id });
+    touchStationVisit(name);
+    saveProfile();
+    say('Contract accepted. Deliver ' + off.qty + ' ' + off.good + ' to ' + name + ' within ' + CFG.orderDeadlineMin +
+        ' minutes for ' + fmtPrice(off.unit * CFG.orderMult) + ' a unit. Your ' + col.name + ' is the collateral.');
+}
+function contractsKey(lname) {
+    var name = hailMenu.poi.name;
+    if (lname === 'enter') { acceptOrder(name); return; }
+    if (lname === 'escape' || lname === 'x' || lname === 'arrowleft') { hailMenu.submenu = null; say('Back. ' + hailItemText()); return; }
+    if (lname === 'y') { speakTotals(); return; }
+    say(offerText(name));
+}
+// Repossession: runs on the clock, whatever the pilot is doing.
+function checkOrders() {
+    if (!profile || !profile.orders || !profile.orders.length) return;
+    var failed = profile.orders.filter(function (o) { return profile.clock > o.deadline; });
+    if (!failed.length) return;
+    profile.orders = profile.orders.filter(function (o) { return profile.clock <= o.deadline; });
+    var notes = [];
+    failed.forEach(function (o) {
+        var m = moduleById(o.collateral);
+        profile.upgrades = profile.upgrades.filter(function (id) { return id !== o.collateral; });
+        var qd = profile.quadrants[o.quad], port = qd && qd.ports && qd.ports[o.port];
+        if (port) port.favor = clamp(port.favor - CFG.favorFail, favorFloor(port), 100);
+        notes.push('Contract at ' + o.port + ' failed. Your ' + (m ? m.name : o.collateral) + ' was repossessed, and favor fell.');
+    });
+    applyTier(tierIdx);
+    saveProfile();
+    setTimeout(function () { say(notes.join(' ')); }, 700);
+}
+// A delivery is a Sell: returns the quote with the contract folded in, or null.
+function orderSaleQuote(name, cat, n) {
+    var o = orderAt(name);
+    if (!o || o.good !== cat || n < o.qty || profile.clock > o.deadline) return null;
+    var contractPay = Math.floor(o.qty * o.unit * CFG.orderMult);
+    var restN = n - o.qty, rest = restN > 0 ? saleQuote(name, cat, restN) : { value: 0, avg: 0 };
+    return { order: o, contractPay: contractPay, restN: restN, rest: rest, value: contractPay + rest.value };
 }
 
 // ============================== 8B. SECTOR ==================================
@@ -8702,6 +8803,7 @@ function updateWarpCore(dt) {
 // always have; only the flown approach (SPEC 1.6) is gone.
 function dockAtStation(poi, extra) {
     extra = extra || '';
+    checkOrders();
     touchStationVisit(poi.name);   // SPEC 3.33: docking is a real interaction
     var approachDir = norm(sub(ship.pos, poi.pos));
     ship.vel = v3(0, 0, 0);
@@ -9126,8 +9228,13 @@ function sellDescFor(cat, poi) {
     var n = holdOf(cat);
     if (n <= 0) return 'No ' + catLabel(cat) + ' in the hold.';
     var name = poi && poi.name;
+    var oq = orderSaleQuote(name, cat, n);
+    if (oq) {
+        return 'Sell ' + n + ' ' + cat + ': ' + oq.order.qty + ' under your contract for ' + oq.contractPay + ' credits' +
+               (oq.restN > 0 ? ', the other ' + oq.restN + ' for ' + oq.rest.value : '') + '.';
+    }
     var q = saleQuote(name, cat, n);
-    var line = 'Sell ' + n + ' ' + catLabel(cat) + ' for ' + q.value + ' credits, ' + fmtPrice(q.avg) + ' a unit';
+    var line = (orderAt(name) && orderAt(name).good === cat ? 'The contract needs ' + orderAt(name).qty + '. ' : '') + 'Sell ' + n + ' ' + catLabel(cat) + ' for ' + q.value + ' credits, ' + fmtPrice(q.avg) + ' a unit';
     if (PORTS[name]) {
         var w = marketWord(name, cat);
         if (w !== 'normal') line += ', ' + w + ' here';
@@ -9225,16 +9332,18 @@ function donateOreAt(poi) {
 function sellCategory(cat, poi) {
     var n = holdOf(cat);
     var name = poi.name;
-    var quote = saleQuote(name, cat, n), earned = quote.value;
+    var oq = orderSaleQuote(name, cat, n);
+    var quote = oq ? { value: oq.value, avg: oq.value / n } : saleQuote(name, cat, n), earned = quote.value;
     if (cat === 'ore') ore = 0; else profile.resources[cat] = 0;
+    if (oq) profile.orders = profile.orders.filter(function (o) { return o !== oq.order; });
     profile.credits += earned;
     touchStationVisit(name);
     var counts = !PORTS[name] || portWants(name, cat);
     var favorGain = counts ? Math.floor(n / CFG.favorPerWantUnit[cat]) : 0;
     if (favorGain > 0) gainFavor(poi, favorGain);
-    addSat(name, cat, satPerUnitSold(name, cat) * n);   // SPEC 3.12: the lot pushes the price down
+    addSat(name, cat, satPerUnitSold(name, cat) * (oq ? oq.restN : n));   // SPEC 3.12: the lot pushes the price down
     saveProfile();
-    say('Sold ' + n + ' ' + cat + ' for ' + earned + ' credits, ' + fmtPrice(quote.avg) +
+    say((oq ? 'Contract delivered! ' : '') + 'Sold ' + n + ' ' + cat + ' for ' + earned + ' credits, ' + fmtPrice(quote.avg) +
         ' a unit. Balance ' + profile.credits + '.' + (favorGain > 0 ? ' +' + favorGain + ' favor.' : ''));
 }
 function sellResource(key, pricePerUnit, poi) { sellCategory(key, poi); }
@@ -9495,6 +9604,11 @@ var DONATE_ORE_ITEM = {
     run: function () { donateOreAt(hailMenu.poi); }
 };
 
+var CONTRACTS_ITEM = { label: 'Contracts',
+      visible: function () { return !!orderOffer(hailMenu.poi.name); },
+      desc: function () { return orderAt(hailMenu.poi.name) ? 'One open here.' : 'A standing order for what it wants, secured by a module.'; },
+      run: function () { hailMenu.submenu = 'contracts'; say(offerText(hailMenu.poi.name)); } };
+
 // SPEC 3.23: the comms-range menu — talk only, nothing changes hands.
 // Reachable at any favor tier, from as far as stationCommRange.
 var COMM_ITEMS = [
@@ -9511,6 +9625,7 @@ var COMM_ITEMS = [
     { label: 'Wants',
       desc: function () { return wantsLine(hailMenu.poi.name); },
       run: function () { say(wantsLine(hailMenu.poi.name)); } },
+    CONTRACTS_ITEM,
     DONATE_ORE_ITEM,
     { label: 'Close', desc: 'Break off the hail.',
       run: function () { closeHailMenu(); } }
@@ -9543,6 +9658,7 @@ var TRANSPORTER_ITEMS = [
     makeBuyItem('biomass', function () { return hailMenu.poi; }),
     makeBuyItem('hydrogen', function () { return hailMenu.poi; }),
     PRICES_ITEM,
+    CONTRACTS_ITEM,
     { label: 'Buy reaction mass',
       desc: function () {
           if (rcs >= CFG.rcsMax) return 'Reaction mass tank already full.';
@@ -9807,6 +9923,7 @@ function hailItemText() {
 // port's current mood; the comm tier also names the two closer ranges so
 // a pilot knows how much nearer to get for more.
 function openHailMenu(poi, tier) {
+    checkOrders();
     touchStationVisit(poi.name);   // SPEC 3.33: a hail is a real interaction — resets the absence clock
     hailMenu.open = true;
     hailMenu.idx = 0;
@@ -9831,6 +9948,7 @@ function closeHailMenu() {
 
 function hailMenuKey(lname) {
     if (hailMenu.submenu === 'missions') { missionsKey(lname); return; }
+    if (hailMenu.submenu === 'contracts') { contractsKey(lname); return; }
     var items = activeHailItems(), n = items.length;
     if (lname === 'escape' || lname === 'x') { closeHailMenu(); return; }
     if (lname === 'arrowdown') { menuClick(); hailMenu.idx = (hailMenu.idx + 1) % n; say(hailItemText()); }
@@ -11142,7 +11260,7 @@ function simTick(dt) {
         // leaving one is its own transition save in returnToSector).
         if (mode === 'sector') {
             portWatchIn -= dt;
-            if (portWatchIn <= 0) { portWatchIn = 1; watchPorts(); }
+            if (portWatchIn <= 0) { portWatchIn = 1; watchPorts(); checkOrders(); }
             quadrantAutosaveIn -= dt;
             if (quadrantAutosaveIn <= 0) { saveProfile(); quadrantAutosaveIn = CFG.quadrantSaveEveryS; }
         }
@@ -11531,6 +11649,7 @@ window.__sim = {
                                   version: profile.version, alloy: profile.resources.alloy,
                                   hydrogen: profile.resources.hydrogen,   // SPEC 3.84: was missing entirely
                                   biomass: profile.resources.biomass,
+                                  orders: profile.orders.map(function (o) { return { port: o.port, good: o.good, qty: o.qty, minutesLeft: orderMinutesLeft(o), collateral: o.collateral }; }),
                                   sat: (function () { var o = {}; var q = currentQuadrant(); if (q && q.ports) Object.keys(q.ports).forEach(function (n) { if (PORTS[n]) { o[n] = {}; PORT_CATEGORIES.forEach(function (c) { o[n][c] = Math.round(satNow(n, c) * 1000) / 1000; }); } }); return o; })(),
                                   cargo: { used: Math.round(cargoUsed() * 100) / 100, max: CFG.cargoMax },   // SPEC 3.14
                                   laserLevels: Object.assign({}, profile.laserLevels),
@@ -11668,6 +11787,7 @@ window.__sim = {
         if (o && o.alloy !== undefined && profile) profile.resources.alloy = o.alloy;
         if (o && o.biomass !== undefined && profile) profile.resources.biomass = o.biomass;
         if (o && o.salvage !== undefined && profile) profile.resources.salvage = o.salvage;
+        if (o && o.upgrades && profile) { profile.upgrades = o.upgrades.slice(); applyTier(tierIdx); }   // test hook: fit exactly these modules
         if (o && o.cfg) Object.assign(CFG, o.cfg);   // test hook: tune a CFG number for one page (rebuilt by applyTier)
         if (o && o.hydrogen !== undefined && profile) profile.resources.hydrogen = o.hydrogen;   // SPEC 3.79 test hook
         if (o && o.laserHealth && profile) Object.assign(profile.laserHealth, o.laserHealth);
