@@ -127,13 +127,20 @@ the ore's usual price plus a bonus, on its own clock, with its own
 best-time log in the run log. Selling ore is blocked while one is open,
 same as it is during the fixed delivery run above.
 
-The quadrant's **Jump Gate** is locked until its own condition is met.
-Call it (C) within 600 to hear "Locked" and what it still needs, or
-"Open" once it isn't. The moment the condition is met, calling it
-unlocks it for good, with its own chime — this is just the lock;
-actually flying through it is a later item. Its own vortex loop reads
-silent past 3000, tighter than every other beacon in the quadrant, so
-it doesn't drown everything else out.
+**Gates and Q2.** Q1 has four gates, each fixed on the outer ring in the
+direction it leads — right, left, above, below. Only the right one, the
+**Jump Gate**, goes anywhere yet: to **Q2**, one cell right. The other three
+read "Transit lane uncharted." The Jump Gate is locked until a station in the
+quadrant knows you and you carry 30 hydrogen; call it (C) within 600 to hear
+what it still needs. Once it is unlocked, C offers the transit — the fare is
+30 hydrogen from your hold, Enter pays and goes, any other key cancels. The
+transit takes 12 seconds and lands you 600 out from the far gate, facing
+away from it. Q2 is the economy quadrant: a star, two stations, two planets,
+an anomaly (the Vortex — nothing to do there yet), richer asteroid fields,
+and a gate back to Q1 that is never locked and costs the same fare. Q and I
+both say which quadrant you are in; a lost ship in Q2 is towed home through
+the gate. The gate's own vortex loop reads silent past 3000, tighter than
+every other beacon, so it doesn't drown everything else out.
 
 Out in the open Sector, every station also has its own **standing**
 toward you — Unknown, Known, Trusted, or Allied — spoken every time you

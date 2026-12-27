@@ -531,6 +531,12 @@ var CFG_DEFAULTS = {
     // beaconAudibleDist, and C within gateCommRange reads its lock state.
     gateAudibleDist: 3000,     // Fable's own number, flagged for Brian's ear
     gateCommRange: 600,        // C this close reads Locked/Open and can trip the unlock
+    // SPEC 3.22: the transit itself. 12 s on the warp's three recorded
+    // phases (a placeholder for the gate's own recording), the quadrant
+    // swap happening under the engaged loop at gateTransitSwapS.
+    gateFareHydrogen: 30,
+    gateTransitS: 12,
+    gateTransitSwapS: 6,
     gateHydrogenNeeded: 30,    // the first gate's own unlock rule (plus Known favor anywhere in the quadrant)
 
     missileMax: 8,                    // magazine; Station Meridian rearms
@@ -2422,20 +2428,94 @@ var SECTOR_POIS = [
 // play-hours, enough to drift over weeks, never enough to lose one in a
 // session. Position is computed from the clock every frame (ringPos, below)
 // — never integrated — so the save is nothing but these rates and phases.
-var QUADRANT = [
-    { name: 'The Star',         poiType: 'star',    desc: 'the star',
-      ring: 0,     degPerHour: 0, phaseDeg: 0 },
-    { name: 'Station Meridian', poiType: 'station', desc: 'space station',
-      ring: 3500,  degPerHour: 0, phaseDeg: 0, beaconAsset: 'space_station1' },
-    { name: 'Planet A',         poiType: 'planet',  desc: 'planet',
-      ring: 6000,  degPerHour: 6, phaseDeg: 90 },
-    { name: 'Station Two',      poiType: 'station', desc: 'space station',
-      ring: 9500,  degPerHour: 0, phaseDeg: 180, beaconAsset: 'space_station2' },
-    { name: 'Planet B',         poiType: 'planet',  desc: 'planet',
-      ring: 11000, degPerHour: 6, phaseDeg: 270 },
-    { name: 'Jump Gate',        poiType: 'gate',    desc: 'jump gate',
-      ring: 14000, degPerHour: 0, phaseDeg: 45, beaconAsset: 'vortex1' }   // SPEC 3.79: a vortex loop replaces the sweep's space_station6
-];
+// SPEC 3.22 (A.13, the cube): quadrants are data now, keyed by id —
+// `profile.quadrantId` says which one the pilot is in, `quadrantRows()` reads
+// its fixed points. 'home' is Q1, the near face's centre ("1 behind", the
+// player's own, protected); 'q2' is "1 right, 1 behind", the economy
+// quadrant. Gates are the only POIs that don't orbit: each sits on the outer
+// ring in its edge's direction (`edge`, through EDGE_DIRS — a gate "below"
+// is an elevated POI under the star's plane), carries `gate: {dest, arrive,
+// rule}` when it opens anywhere, or `gate: {sealed: true}` when its lane is
+// charted in the data but closed ("Transit lane uncharted.") until Phase 4.
+// Every name below beyond the first quadrant's own is a placeholder for
+// Brian's replacement. `fieldBudgetMul`/`fieldTypeWeights` make a quadrant's
+// own asteroid fields richer or differently typed (the reason to come to Q2).
+var EDGE_DIRS = { '+x': { x: 1, y: 0, z: 0 }, '-x': { x: -1, y: 0, z: 0 },
+                  '+y': { x: 0, y: 1, z: 0 }, '-y': { x: 0, y: -1, z: 0 },
+                  '+z': { x: 0, y: 0, z: 1 }, '-z': { x: 0, y: 0, z: -1 } };
+var QUADRANTS = {
+    home: {
+        num: 1, kind: 'home', coords: '', name: '', startStation: 'Station Meridian',
+        fieldBudgetMul: 1, fieldTypeWeights: [0.3, 0.3, 0.4],
+        rows: [
+            { name: 'The Star',         poiType: 'star',    desc: 'the star',
+              ring: 0,     degPerHour: 0, phaseDeg: 0 },
+            { name: 'Station Meridian', poiType: 'station', desc: 'space station',
+              ring: 3500,  degPerHour: 0, phaseDeg: 0, beaconAsset: 'space_station1' },
+            { name: 'Planet A',         poiType: 'planet',  desc: 'planet',
+              ring: 6000,  degPerHour: 6, phaseDeg: 90 },
+            { name: 'Station Two',      poiType: 'station', desc: 'space station',
+              ring: 9500,  degPerHour: 0, phaseDeg: 180, beaconAsset: 'space_station2' },
+            { name: 'Planet B',         poiType: 'planet',  desc: 'planet',
+              ring: 11000, degPerHour: 6, phaseDeg: 270 },
+            // Q1's right-hand door to Q2 (SPEC 3.79's Jump Gate, repositioned
+            // to its edge; the vortex loop is its voice).
+            { name: 'Jump Gate',        poiType: 'gate',    desc: 'jump gate',
+              ring: 14000, edge: '+x', beaconAsset: 'vortex1',
+              gate: { dest: 'q2', arrive: 'Gate Left', rule: 'known+hydrogen' } },
+            // The other three doors exist in the data from the start and are
+            // sealed in Phase 3 (the cube's "below to Q4, left to Q6, above to Q8").
+            { name: 'Gate Below',       poiType: 'gate',    desc: 'jump gate',
+              ring: 14000, edge: '-y', beaconAsset: 'vortex1', gate: { sealed: true } },
+            { name: 'Gate Left',        poiType: 'gate',    desc: 'jump gate',
+              ring: 14000, edge: '-x', beaconAsset: 'vortex1', gate: { sealed: true } },
+            { name: 'Gate Above',       poiType: 'gate',    desc: 'jump gate',
+              ring: 14000, edge: '+y', beaconAsset: 'vortex1', gate: { sealed: true } }
+        ]
+    },
+    q2: {
+        num: 2, kind: 'open', coords: '1 right, 1 behind', name: '', startStation: 'Station Quay', arrivalGate: 'Gate Left',
+        fieldBudgetMul: 1.5, fieldTypeWeights: [0.15, 0.5, 0.35],   // iron-weighted: the rich fields
+        rows: [
+            { name: 'The Star',         poiType: 'star',    desc: 'the star',
+              ring: 0,     degPerHour: 0, phaseDeg: 0 },
+            { name: 'Station Quay',     poiType: 'station', desc: 'space station',
+              ring: 4000,  degPerHour: 0, phaseDeg: 300, beaconAsset: 'space_station3' },
+            { name: 'Planet C',         poiType: 'planet',  desc: 'planet',
+              ring: 6500,  degPerHour: 5, phaseDeg: 20 },
+            { name: 'The Vortex',       poiType: 'anomaly', desc: 'anomaly',
+              ring: 7500,  degPerHour: 0, phaseDeg: 80, beaconAsset: 'vortex2' },
+            { name: 'Station Mercer',   poiType: 'station', desc: 'space station',
+              ring: 9000,  degPerHour: 0, phaseDeg: 140, beaconAsset: 'space_station4' },
+            { name: 'Planet D',         poiType: 'planet',  desc: 'planet',
+              ring: 11500, degPerHour: 4, phaseDeg: 230 },
+            // Back to Q1 (arrival is Q1's right-hand gate), always open — the
+            // way home is never locked.
+            { name: 'Gate Left',        poiType: 'gate',    desc: 'jump gate',
+              ring: 14000, edge: '-x', beaconAsset: 'vortex1',
+              gate: { dest: 'home', arrive: 'Jump Gate', rule: 'open' } },
+            { name: 'Gate Below',       poiType: 'gate',    desc: 'jump gate',
+              ring: 14000, edge: '-y', beaconAsset: 'vortex1', gate: { sealed: true } },
+            { name: 'Gate Above',       poiType: 'gate',    desc: 'jump gate',
+              ring: 14000, edge: '+y', beaconAsset: 'vortex1', gate: { sealed: true } },
+            { name: 'Gate Ahead',       poiType: 'gate',    desc: 'jump gate',
+              ring: 14000, edge: '-z', beaconAsset: 'vortex1', gate: { sealed: true } }
+        ]
+    }
+};
+function quadrantDef(id) { return QUADRANTS[id || profile.quadrantId] || QUADRANTS.home; }
+function quadrantRows(id) { return quadrantDef(id).rows; }
+// Where a fixed row sits: an edge gate on its axis, everything else on its ring.
+function rowPos(row) {
+    if (row.edge) { var d = EDGE_DIRS[row.edge]; return v3(d.x * row.ring, d.y * row.ring, d.z * row.ring); }
+    return ringPos(row);
+}
+// How a quadrant introduces itself (A.13: number, then kind, then
+// coordinates, then name): "Q1, home." / "Q2, open, 1 right, 1 behind."
+function quadrantLabel(id) {
+    var d = quadrantDef(id);
+    return 'Q' + d.num + ', ' + d.kind + (d.coords ? ', ' + d.coords : '') + (d.name ? ' — ' + d.name : '') + '.';
+}
 
 // A field's type shapes its rock draw (makeMiningRoster) and is spoken at
 // the sighting/hail; 'mixed' matches today's even spread. Weights and the
@@ -2494,8 +2574,8 @@ function findSpawnPos(pilotPos, avoidPositions) {
             if (len(sub(pos, avoidPositions[i])) < CFG.spawnMinGap) return false;
         }
         var nearStation = false;
-        QUADRANT.forEach(function (q) {
-            if (q.poiType === 'station' && len(sub(pos, ringPos(q))) <= CFG.spawnMaxFromStation) nearStation = true;
+        quadrantRows().forEach(function (q) {
+            if (q.poiType === 'station' && len(sub(pos, rowPos(q))) <= CFG.spawnMaxFromStation) nearStation = true;
         });
         return nearStation;
     }
@@ -2508,7 +2588,7 @@ function findSpawnPos(pilotPos, avoidPositions) {
 // Every fixed QUADRANT point plus the quadrant's own live zone and fields —
 // what a spawn must stay spawnMinGap clear of.
 function existingQuadrantPositions() {
-    var pts = QUADRANT.map(ringPos);
+    var pts = quadrantRows().map(rowPos);
     var q = currentQuadrant();
     // Guarded (not just `if (q)`): ensureQuadrantHome creates the shell
     // and assigns profile.quadrants.home BEFORE the zone itself exists, so
@@ -2539,8 +2619,10 @@ function spawnField(pilotPos) {
     var cycle = Math.floor(seq / GREEK_FIELD_NAMES.length);
     var name = 'Asteroid Field ' + GREEK_FIELD_NAMES[seq % GREEK_FIELD_NAMES.length] +
                (cycle > 0 ? ' ' + (cycle + 1) : '');
-    return { name: name, type: pickWeighted(FIELD_TYPES, FIELD_TYPE_WEIGHTS),
-             ring: ring, phaseDeg: phaseDeg, degPerHour: degPerHour, budget: CFG.cloudOreBudget };
+    var qd = quadrantDef();
+    var maxBudget = Math.round(CFG.cloudOreBudget * qd.fieldBudgetMul);   // SPEC 3.22: Q2's fields are richer
+    return { name: name, type: pickWeighted(FIELD_TYPES, qd.fieldTypeWeights),
+             ring: ring, phaseDeg: phaseDeg, degPerHour: degPerHour, budget: maxBudget, maxBudget: maxBudget };
 }
 
 // First-ever Sector visit for this profile: create the home quadrant, using
@@ -2554,18 +2636,25 @@ function spawnField(pilotPos) {
 // favor data folded in from an old save, for a profile that's never
 // actually visited the Sector; a real first visit still needs to spawn
 // the zone/fields here rather than finding them already "done".
-function ensureQuadrantHome() {
-    if (!profile.quadrants.home) profile.quadrants.home = { zone: null, fields: [], fieldSeq: 0, ports: {} };
-    var home = profile.quadrants.home;
-    if (!home.ports) home.ports = {};
-    if (home.zone) return;
-    profile.quadrantId = 'home';
-    var meridian = QUADRANT.filter(function (q) { return q.name === 'Station Meridian'; })[0];
-    var originPos = ringPos(meridian);
-    home.zone = spawnZone(originPos);
-    for (var i = 0; i < CFG.quadrantFieldCount; i++) home.fields.push(spawnField(originPos));
+function ensureQuadrant(id) {
+    id = id || profile.quadrantId;
+    if (!profile.quadrants[id]) profile.quadrants[id] = { zone: null, fields: [], fieldSeq: 0, ports: {} };
+    var q = profile.quadrants[id];
+    if (!q.ports) q.ports = {};
+    if (q.zone) return;
+    profile.quadrantId = id;      // spawnZone/spawnField read currentQuadrant()
+    // SPEC 3.22: the first zone and fields spawn around the quadrant's own
+    // start station (Meridian at home, Station Quay in Q2) — there's no real
+    // ship position in this frame yet.
+    var def = quadrantDef(id);
+    var startRow = def.rows.filter(function (r) { return r.name === def.startStation; })[0];
+    var originPos = rowPos(startRow);
+    q.zone = spawnZone(originPos);
+    for (var i = 0; i < CFG.quadrantFieldCount; i++) q.fields.push(spawnField(originPos));
     saveProfile();
 }
+// The current quadrant (every call site that used to say "home").
+function ensureQuadrantHome() { ensureQuadrant(profile.quadrantId); }
 
 // The quadrant's points as plain data (no audio nodes) — used both to build
 // the live sector-mode roster (makeQuadrantRoster adds voices on top) and to
@@ -2574,15 +2663,17 @@ function ensureQuadrantHome() {
 function quadrantPoiList() {
     ensureQuadrantHome();
     var q = currentQuadrant();
-    var list = QUADRANT.map(function (entry) {
+    var list = quadrantRows().map(function (entry) {
         return { kind: 'poi', name: entry.name, poiType: entry.poiType, desc: entry.desc,
-                  pos: ringPos(entry), alive: true, beaconAsset: entry.beaconAsset };
+                  pos: rowPos(entry), alive: true, beaconAsset: entry.beaconAsset,
+                  gateDef: entry.gate || null };
     });
     list.push({ kind: 'poi', name: q.zone.name, poiType: 'combat', desc: 'combat area',
                 pos: v3(q.zone.pos.x, q.zone.pos.y, q.zone.pos.z), alive: true });
     q.fields.forEach(function (f) {
         list.push({ kind: 'poi', name: f.name, poiType: 'mining', desc: 'mining area',
-                    pos: ringPos(f), alive: true, fieldType: f.type, fieldBudget: f.budget });
+                    pos: ringPos(f), alive: true, fieldType: f.type, fieldBudget: f.budget,
+                    fieldMax: f.maxBudget || CFG.cloudOreBudget });
     });
     return list;
 }
@@ -2600,9 +2691,9 @@ function makeQuadrantRoster() {
 function missionDestinationPlanet() {
     if (demo) return 'Planet Auren';
     var best = null, bestD = Infinity;
-    QUADRANT.forEach(function (q) {
+    quadrantRows().forEach(function (q) {
         if (q.poiType !== 'planet') return;
-        var d = len(sub(ringPos(q), ship.pos));
+        var d = len(sub(rowPos(q), ship.pos));
         if (d < bestD) { bestD = d; best = q.name; }
     });
     return best || 'the nearest planet';
@@ -2623,24 +2714,24 @@ function nearestStationTo(pos) {
         return s ? { name: s.name, pos: v3(s.pos.x, s.pos.y, s.pos.z) } : null;
     }
     var best = null, bestD = Infinity;
-    QUADRANT.forEach(function (q) {
+    quadrantRows().forEach(function (q) {
         if (q.poiType !== 'station') return;
-        var d = len(sub(ringPos(q), pos));
-        if (d < bestD) { bestD = d; best = { name: q.name, pos: ringPos(q) }; }
+        var d = len(sub(rowPos(q), pos));
+        if (d < bestD) { bestD = d; best = { name: q.name, pos: rowPos(q), quad: profile.quadrantId }; }
     });
     return best;
 }
 
 // A field's fullness in words — never the raw budget number, matching every
 // other hidden-threshold readout in this codebase.
-function fieldFullnessWord(budget) {
-    var pct = Math.max(0, budget) / CFG.cloudOreBudget;
+function fieldFullnessWord(budget, max) {
+    var pct = Math.max(0, budget) / (max || CFG.cloudOreBudget);
     return pct > 0.6 ? 'plenty' : pct > 0.25 ? 'thinning' : 'nearly worked out';
 }
 function fieldKindWord(type) { return type === 'mixed' ? 'mixed deposit' : type + '-rich'; }
 function fieldTypeNote(t) {
     if (!t.fieldType) return '';
-    return ' ' + capFirst(fieldKindWord(t.fieldType)) + ', ' + fieldFullnessWord(t.fieldBudget) + '.';
+    return ' ' + capFirst(fieldKindWord(t.fieldType)) + ', ' + fieldFullnessWord(t.fieldBudget, t.fieldMax) + '.';
 }
 
 function findTargetByName(name) {
@@ -3088,7 +3179,8 @@ var HELP_SECTIONS = [
         function () { return 'The drive won\'t spool within ' + CFG.warpInhibitDist + ' of any point of interest — fly clear of a station before jumping anywhere, not just before jumping back to it.'; },
         'Within 500, C calls the point. Combat and mining areas pull you into those missions, and X afterward returns you to open space right where you were.',
         function () { return 'The station works by range and standing: C within ' + CFG.stationCommRange + ' hails it for a talk, C within ' + CFG.stationTransporterRange + ' reaches the transporter once the station knows you, and C within ' + CFG.stationDockRange + ' docks once it trusts you and once you have come to a full stop — no corridor to fly, but the stabilizers need a moment to settle a coasting ship.'; },
-        function () { return 'The Jump Gate is locked until its own condition is met — C within ' + CFG.gateCommRange + ' reads Locked with what it still needs, or Open. The moment the condition is met, calling it unlocks it for good with its own chime. Its own vortex loop reads silent past ' + CFG.gateAudibleDist + ', tighter than every other beacon in the quadrant. Actual transit through it is a later item — this is just the lock.'; },
+        function () { return 'Q1 has four gates, each fixed on the outer ring in the direction it leads — right, left, above, below — and only the right one, the Jump Gate, goes anywhere yet: to Q2, one cell right. The other three read "Transit lane uncharted." The Jump Gate stays locked until a station in the quadrant knows you and you carry ' + CFG.gateHydrogenNeeded + ' hydrogen; C within ' + CFG.gateCommRange + ' reads what it still needs, and the moment the condition is met it unlocks for good, with its own chime. Then C offers the transit: the fare is ' + CFG.gateFareHydrogen + ' hydrogen from the hold, Enter pays and goes, any other key cancels. The transit takes ' + CFG.gateTransitS + ' seconds, and you arrive ' + CFG.warpDropout + ' out from the far gate, facing away from it. Its own vortex loop reads silent past ' + CFG.gateAudibleDist + ', tighter than every other beacon.'; },
+        'Q2 is the economy quadrant, a second hand-authored quadrant of its own: a star, two stations, two planets, an anomaly called the Vortex that has nothing for you yet, richer asteroid fields, and a gate back to Q1 that is never locked and costs the same fare. Favor is per station, so Q2\'s ports start as strangers. Q and I both say which quadrant you are in. A lost ship in Q2 with no trusting port there is towed home to Meridian through the gate, at double the wait. The Sector item on the mission menu resumes wherever you left off; the Delivery run is always Q1\'s.',
         'Favor is a station\'s own standing toward you: Unknown, Known, Trusted, or Allied, spoken every time you hail. Earned by finishing a mission there or selling what it wants; lost by a failed mission or letting its own ship die; it decays slowly if you stay away, never past one tier below the best you ever reached. Station Meridian starts Trusted — it\'s home.',
         function () { return 'The comms hail (talk only) offers missions and a status report; the transporter, closer in and gated on Known standing, is where rearm, sell, and buy actually happen. Missions offers escort and defend work — each pays ' + CFG.missionCredits + ' credits on success, and once accepted, is off the table again for ' + Math.round(CFG.missionCooldownS / 60) + ' minutes.'; },
         function () { return 'A distress call sends you out as the tug this time: a disabled ship drifts nearby, calling for help. Tractor it in and E recovers it, then bring it home to the station that offered the call for ' + CFG.distressCredits + ' credits — no weapons involved.'; },
@@ -4184,7 +4276,7 @@ function destroyTarget(t, extra) {
                 lines = [ headline, 'Clock ' + fmtTime(demo.elapsed) + '.',
                           'Next: mine ' + CFG.demoOreGoal + ' ore at Asteroid Field Kappa.' ];
                 options = 'X returns to the sector.';
-            } else if (contract && !contract.combatCleared) {
+            } else if (contract && !contract.combatCleared && profile.quadrantId === 'home') {
                 // SPEC 3.28: the same zone-clear the demo checks for, but for
                 // the quadrant's own timed contract instead — mining itself
                 // stays unblocked in the open quadrant either way (unlike the
@@ -7560,6 +7652,7 @@ function statusReport() {
             line += debris.length + (debris.length === 1 ? ' dust field' : ' dust fields') + ' adrift. ';
         }
     }
+    if (mode === 'sector' && !demo) line += quadrantLabel() + ' ';
     if (mode === 'sector') line += 'Hold ' + cargoUsed() + ' of ' + CFG.cargoMax + '. Warp charge ' + warpPct() + ' percent. ' +
         'Reaction mass ' + Math.round(rcsPct()) + ' percent' + (rcsBattery ? ', on battery' : '') + '. ';
     // SPEC 3.23: the selected station's own standing, once close enough to
@@ -7817,6 +7910,7 @@ function startDemo() {
     autoTargetCharges = CFG.autoTargetCharges;
     refillRcs(); collisionDamage = 0; repairAllSystems();
     sectorHome = null;
+    profile.quadrantId = 'home';   // SPEC 3.22: the fixed delivery run always belongs to Q1
     demo = { elapsed: 0, combatCleared: false, delivered: false, quotaSaid: false };
     newGame('sector');
     placeAtStationStart();
@@ -7833,6 +7927,24 @@ function placeAtStationStart() {
     // open quadrant), so this can't just take "whichever station turns up
     // last" — new pilots start at home, Station Meridian by name, same as
     // the delivery run always has.
+    // SPEC 3.22: resuming in another quadrant starts at its own arrival gate
+    // (what a transit would have done), not at Meridian.
+    var qd = demo ? null : quadrantDef();
+    if (qd && qd.arrivalGate) {
+        var ag = null;
+        targets.forEach(function (t) { if (t.name === qd.arrivalGate) ag = t; });
+        if (ag) {
+            var out = norm(ag.pos);
+            ship.pos = sub(ag.pos, scale(out, CFG.warpDropout));
+            ship.vel = v3(0, 0, 0);
+            var face = scale(out, -1);
+            ship.yaw = Math.atan2(face.x, -face.z);
+            ship.pitch = Math.asin(clamp(face.y, -1, 1));
+            refillWarp();
+            selectNearest();
+            return;
+        }
+    }
     var s = null, c = null;
     targets.forEach(function (t) {
         if (t.poiType === 'station' && (!s || t.name === 'Station Meridian')) s = t;
@@ -8304,7 +8416,7 @@ function openMap() {
     thrusterSync(null);
     updateStabilizers(0);
     if (SIM.audio.ctx && SIM.audio.masterGain && !menuOpen) SIM.audio.ramp(SIM.audio.masterGain.gain, 0.0001, 0.2);
-    say('Quadrant map. ' + pointCount + ' points of interest.' +
+    say('Quadrant map. ' + (demo ? '' : quadrantLabel() + ' ') + pointCount + ' points of interest.' +
         ((!demo && currentQuadrant() && currentQuadrant().openComms) ? ' Comms open quadrant-wide.' : '') +
         ' Up and down browse, ' +
         (mode === 'sector' ? 'Enter sets the nav target' : 'Enter departs for that point') +
@@ -8319,7 +8431,8 @@ var MAP_GROUPS = [
     { letter: 'p', label: 'Planets',         filter: function (t) { return t.poiType === 'planet'; } },
     { letter: 'a', label: 'Asteroid fields', filter: function (t) { return t.poiType === 'mining'; } },
     { letter: 'c', label: 'Contested zone',  filter: function (t) { return t.poiType === 'combat'; } },
-    { letter: 'g', label: 'Gate',            filter: function (t) { return t.poiType === 'gate'; } },
+    { letter: 'g', label: 'Gates',           filter: function (t) { return t.poiType === 'gate'; } },
+    { letter: 'n', label: 'Anomaly',         filter: function (t) { return t.poiType === 'anomaly'; } },
     { letter: null, label: 'Star',           filter: function (t) { return t.poiType === 'star'; } }
 ];
 function mapBuildItems() {
@@ -8616,11 +8729,11 @@ function overHeldText() {
 // so Trusted is the whole test).
 function nearestTrustedStationTo(pos) {
     var best = null, bestD = Infinity;
-    QUADRANT.forEach(function (q) {
+    quadrantRows().forEach(function (q) {
         if (q.poiType !== 'station') return;
         if (favorTierRank(favorTier(favorOf(q.name))) < favorTierRank('trusted')) return;
-        var d = len(sub(ringPos(q), pos));
-        if (d < bestD) { bestD = d; best = { name: q.name, pos: ringPos(q) }; }
+        var d = len(sub(rowPos(q), pos));
+        if (d < bestD) { bestD = d; best = { name: q.name, pos: rowPos(q), quad: profile.quadrantId }; }
     });
     return best;
 }
@@ -8650,9 +8763,9 @@ function startTug() {
                 remindedFirst: false, reminded30: false };
         return;
     }
-    var meridianEntry = QUADRANT.filter(function (q) { return q.name === 'Station Meridian'; })[0];
+    var meridianEntry = QUADRANTS.home.rows.filter(function (q) { return q.name === 'Station Meridian'; })[0];
     var total = CFG.tugBaseS * CFG.tugHomeFactor;
-    tug = { total: total, remaining: total, poiData: { name: meridianEntry.name, pos: ringPos(meridianEntry) },
+    tug = { total: total, remaining: total, poiData: { name: meridianEntry.name, pos: rowPos(meridianEntry), quad: 'home' },
              paid: 0, remindedFirst: false, reminded30: false };
 }
 
@@ -8701,6 +8814,13 @@ function tugArrives() {
     var poiData = tug.poiData;
     tug = null;
     sectorHome = null;
+    // SPEC 3.22: a tug can carry the pilot back through the gate — a loss in
+    // Q2 with no trusting port there tows home to Meridian in Q1 (the fare
+    // waived; the tug pays).
+    if (poiData.quad && poiData.quad !== profile.quadrantId) {
+        profile.quadrantId = poiData.quad;
+        ensureQuadrant(poiData.quad);
+    }
     newGame('sector');
     var idx = -1;
     targets.forEach(function (t, i) { if (t.name === poiData.name) idx = i; });
@@ -9246,9 +9366,9 @@ function activeMissions() {
 function missionDestinationPlanet() {
     if (demo) return 'Planet Auren';
     var best = null, bestD = Infinity;
-    QUADRANT.forEach(function (q) {
+    quadrantRows().forEach(function (q) {
         if (q.poiType !== 'planet') return;
-        var d = len(sub(ringPos(q), ship.pos));
+        var d = len(sub(rowPos(q), ship.pos));
         if (d < bestD) { bestD = d; best = q.name; }
     });
     return best || 'the nearest planet';
@@ -9585,19 +9705,24 @@ function ensureGate(q, name) {
 // by it alone.
 function anyStationKnownOrBetter() {
     if (!currentQuadrant()) return false;
-    return QUADRANT.some(function (row) {
+    return quadrantRows().some(function (row) {
         return row.poiType === 'station' &&
                favorTierRank(favorTier(favorOf(row.name))) >= favorTierRank('known');
     });
 }
-// One rule per gate name; only the first gate (the one QUADRANT already
-// has) is defined — "other gates' rules are written when their quadrants
-// are" (SPEC 3.79's own text). check() is read fresh every call() rather
-// than cached, since favor and hydrogen both change outside this code.
+// One rule per RULE ID (SPEC 3.22: gates are per-quadrant data now, each
+// carrying `gate.rule` — see QUADRANTS). check() is read fresh every call()
+// rather than cached, since favor and hydrogen both change outside this code.
+// 'open' is the way home: no unlock ceremony at all, never locked.
 var GATE_RULES = {
-    'Jump Gate': {
+    'known+hydrogen': {
         check: function () { return anyStationKnownOrBetter() && profile.resources.hydrogen >= CFG.gateHydrogenNeeded; },
         needsText: function () { return 'Known favor at any station, and ' + CFG.gateHydrogenNeeded + ' hydrogen aboard'; }
+    },
+    'open': {
+        silent: true,
+        check: function () { return true; },
+        needsText: function () { return 'nothing'; }
     }
 };
 
@@ -9930,6 +10055,8 @@ function startWarp() {
 function updateWarpFlight(dt) {
     var f = warpFlight;
     f.elapsed += dt;
+    // SPEC 3.22: a gate transit swaps the quadrant under the engaged loop.
+    if (f.gate && !f.swapped && f.elapsed >= CFG.gateTransitSwapS) swapQuadrantViaGate(f);
     // SPEC 2.10: the engaged loop (and the ship's own departure) starts
     // warpEngagedLeadS early, crossfading with the tail of the start clip.
     var moveStart = CFG.warpEdgeClipS - CFG.warpEngagedLeadS;
@@ -9946,7 +10073,7 @@ function updateWarpFlight(dt) {
         stopWarpEngagedLoop();
         playWarpFinish(f.engine);
     }
-    if (f.elapsed >= f.totalTime) finishWarpFlight();
+    if (f.elapsed >= f.totalTime) { if (f.gate) finishGateTransit(f); else finishWarpFlight(); }
 }
 
 function finishWarpFlight() {
@@ -9969,6 +10096,121 @@ function finishWarpFlight() {
             : 'Hyperwarp complete. ' + poi.name + ' dead ahead, distance ' + rem +
               '. C calls it once you are within ' + CFG.poiInteract +
               '. Warp charge ' + warpPct() + ' percent.');
+    }, 350);
+}
+
+// ---- gates and transit (SPEC 3.22, A.13) ------------------------------------
+// C within gateCommRange: a sealed lane says so; a locked gate reads what it
+// needs; the first time its rule is met it unlocks (cue); an unlocked gate
+// offers the transit, confirmed with Enter (any other key cancels). The fare
+// comes out of the hold. ONE say() per branch (SPEC 2.15).
+var gateConfirm = null;   // { gate: target } while an offer is open
+
+function gateDestText(def) { return quadrantLabel(def.dest).replace(/\.$/, ''); }
+
+function gateCall(t) {
+    var def = t.gateDef;
+    if (!def || def.sealed) {
+        SIM.cues.play('refusal_wait');
+        say(t.name + ' control: transit lane uncharted.');
+        return;
+    }
+    var gq = currentQuadrant();
+    var gate = gq ? ensureGate(gq, t.name) : { unlocked: false };
+    var rule = GATE_RULES[def.rule];
+    var prefix = '';
+    if (!gate.unlocked) {
+        if (rule && rule.check()) {
+            gate.unlocked = true;
+            saveProfile();
+            if (!rule.silent) { SIM.cues.play('gate_unlock'); prefix = t.name + ' unlocked. '; }
+        } else {
+            say(t.name + ' control: locked. Needs ' +
+                (rule ? rule.needsText() : 'an unlock condition not yet defined') + '.');
+            return;
+        }
+    }
+    gateConfirm = { gate: t };
+    say(prefix + t.name + ' control: transit to ' + gateDestText(def) + ', fare ' + CFG.gateFareHydrogen +
+        ' hydrogen, you carry ' + profile.resources.hydrogen + '. Enter confirms, any other key cancels.');
+}
+
+function confirmGateTransit() {
+    var gc = gateConfirm;
+    gateConfirm = null;
+    if (!gc) return;
+    var t = gc.gate;
+    if (len(sub(t.pos, ship.pos)) > CFG.gateCommRange) {
+        say('Out of range of ' + t.name + '. Transit cancelled.');
+        return;
+    }
+    if (profile.resources.hydrogen < CFG.gateFareHydrogen) {
+        SIM.cues.play('refusal_dud');
+        say(t.name + ' control: the fare is ' + CFG.gateFareHydrogen + ' hydrogen. You carry ' + profile.resources.hydrogen + '.');
+        return;
+    }
+    profile.resources.hydrogen -= CFG.gateFareHydrogen;
+    saveProfile();
+    startGateTransit(t);
+}
+
+// The transit rides the warp's own machinery (warping/warpFlight), so every
+// existing guard — keys refused, Escape opens the menu over it — applies for
+// free; the flight itself goes nowhere (travel 0). Under the engaged loop the
+// quadrant is swapped, and the ship arrives warpDropout out from the far
+// gate, facing away from it.
+function startGateTransit(t) {
+    var def = t.gateDef;
+    var autoOff = autoThrust ? autoOffText() : '';
+    autoThrust = false;
+    warping = true;
+    keysDown = {};
+    thrusterSync(null);
+    updateStabilizers(0);
+    ship.vel = v3(0, 0, 0);
+    warpFlight = { gate: t, poi: t, dir: v3(0, 0, -1), fromPos: v3(ship.pos.x, ship.pos.y, ship.pos.z),
+                    travel: 0, dry: false, totalTime: CFG.gateTransitS, elapsed: 0,
+                    engine: CFG.warpEngine, phase: 'start', swapped: false };
+    playWarpStart(warpFlight.engine);
+    say(autoOff + 'Transit to ' + gateDestText(def) + ' begins. Fare paid, ' + profile.resources.hydrogen + ' hydrogen left.');
+}
+
+function swapQuadrantViaGate(f) {
+    var def = f.gate.gateDef;
+    saveProfile();                                   // the leaving side's transition-save
+    targets.forEach(stopVoice);
+    stopLockTone(); locked = false;
+    profile.quadrantId = def.dest;
+    ensureQuadrant(def.dest);
+    targets = makeSectorRoster();
+    selected = -1;
+    var arrive = targets.filter(function (x) { return x.name === def.arrive; })[0];
+    if (arrive) {
+        var out = norm(arrive.pos);                  // the gate sits on the outer ring: radial is outward
+        ship.pos = sub(arrive.pos, scale(out, CFG.warpDropout));
+        var face = scale(out, -1);                   // facing away from the gate, toward the star
+        ship.yaw = Math.atan2(face.x, -face.z);
+        ship.pitch = Math.asin(clamp(face.y, -1, 1));
+        // The arrival gate of an 'open' return lane is never a locked door.
+        var ag = ensureGate(currentQuadrant(), arrive.name);
+        if (arrive.gateDef && arrive.gateDef.rule === 'open') ag.unlocked = true;
+    }
+    f.fromPos = v3(ship.pos.x, ship.pos.y, ship.pos.z);
+    f.swapped = true;
+    selectNearest();
+    saveProfile();                                   // the arriving side's transition-save
+}
+
+function finishGateTransit(f) {
+    stopWarpEngagedLoop();
+    warping = false;
+    warpFlight = null;
+    ship.vel = v3(0, 0, 0);
+    SIM.cues.play('warp_arrive');
+    var def = f.gate.gateDef;
+    setTimeout(function () {
+        say(quadrantLabel(def.dest) + ' ' + def.arrive + ' is behind you. Warp charge ' + warpPct() +
+            ' percent. Q opens the map.');
     }, 350);
 }
 
@@ -10037,23 +10279,10 @@ function callPoi() {
         if (d <= stationRangeFor('transporter', t.name) && favorTierAtLeast(t, 'known')) { openHailMenu(t, 'transporter'); return; }
         openHailMenu(t, 'comm');
     } else if (t.poiType === 'gate') {
-        // SPEC 3.79: locked until its own rule is met — real transit is
-        // still SPEC 3.22's, not built; this is just the lock and its
-        // unlock moment.
-        var gq = currentQuadrant();
-        var gate = gq ? ensureGate(gq, t.name) : { unlocked: false };
-        var rule = GATE_RULES[t.name];
-        if (!gate.unlocked && rule && rule.check()) {
-            gate.unlocked = true;
-            saveProfile();
-            SIM.cues.play('gate_unlock');
-            say(t.name + ' unlocked.');
-        } else if (gate.unlocked) {
-            say(t.name + ' control: open.');
-        } else {
-            say(t.name + ' control: locked. Needs ' +
-                (rule ? rule.needsText() : 'an unlock condition not yet defined') + '.');
-        }
+        gateCall(t);
+    } else if (t.poiType === 'anomaly') {
+        // SPEC 3.22: a kind, not yet an instance — Phase 4's first job.
+        say(t.name + '. Readings off the scale. Nothing to do here yet.');
     } else if (t.poiType === 'star') {
         // SPEC 3.74: an encounter, not open flight — the same
         // sectorHome-snapshot-then-newGame('mining') shape calling a
@@ -10235,6 +10464,13 @@ function onKeyDown(e) {
         if (lname === 'escape') { if (!e.repeat) openMissionMenuOverlay(); return; }
         if (!e.repeat) say('Hyperwarp in progress.');
         return;
+    }
+
+    // SPEC 3.22: an open gate offer — Enter pays and goes; ANY other key
+    // withdraws it and is then processed normally.
+    if (gateConfirm) {
+        if (lname === 'enter') { if (!e.repeat) confirmGateTransit(); return; }
+        if (lname !== 'shift' && lname !== 'control' && lname !== 'alt') gateConfirm = null;
     }
 
     // SPEC 3.70: the shared end-of-encounter debrief, whatever the mode —
@@ -10832,12 +11068,22 @@ window.__sim = {
             // SPEC 3.79: phase/the sweep are gone with the gate run — this
             // now reports the lock state instead, for testing GATE_RULES.
             gate: (function () {
-                var g = targets.filter(function (t) { return t.poiType === 'gate'; })[0];
+                // The selected gate if one is selected, else the first open lane.
+                var sel = targets[selected];
+                var g = (sel && sel.poiType === 'gate') ? sel :
+                        targets.filter(function (t) { return t.poiType === 'gate' && t.gateDef && !t.gateDef.sealed; })[0];
                 if (!g) return null;
                 var gq = currentQuadrant();
                 return { name: g.name, unlocked: gq ? ensureGate(gq, g.name).unlocked : false,
+                         sealed: !!(g.gateDef && g.gateDef.sealed), dest: g.gateDef ? g.gateDef.dest : null,
+                         offer: !!gateConfirm,
                          hasAsset: !!(g.nodes && g.nodes.oscs.some(function (o) { return o.buffer; })) };
             })(),
+            quadrantId: profile ? profile.quadrantId : null,
+            gates: targets.filter(function (t) { return t.poiType === 'gate'; })
+                          .map(function (t) { return { name: t.name, sealed: !!(t.gateDef && t.gateDef.sealed),
+                                                       dest: t.gateDef && t.gateDef.dest ? t.gateDef.dest : null,
+                                                       pos: { x: Math.round(t.pos.x), y: Math.round(t.pos.y), z: Math.round(t.pos.z) } }; }),
             tractor: { active: tractor.active, fitted: tractorFitted(),
                        targetName: tractor.active && targets[tractor.targetIdx] ? targets[tractor.targetIdx].name : null,
                        dist: (tractor.active && targets[tractor.targetIdx]) ? Math.round(len(sub(targets[tractor.targetIdx].pos, ship.pos))) : null,
@@ -11946,6 +12192,10 @@ function sectorIntro() {
     // SPEC 3.10: only ever spoken for the open quadrant (startMission's own
     // 'sector' branch — the delivery run uses demoIntro instead), so this
     // can describe the moving world without a demo check.
+    if (profile.quadrantId !== 'home') {
+        return quadrantLabel() + ' Resuming at its gate back to Q1, warp tank full. Q opens the map, Tab cycles beacons, ' +
+               'H hyperwarps to your nav target, and C calls a point once you are within ' + CFG.poiInteract + '. F1 for help.' + beaconNote();
+    }
     return 'Entering the quadrant just outside Station Meridian, warp tank full. The star, two stations, two planets, ' +
            'a jump gate, the Contested Zone, and one or more asteroid fields are on the quadrant map, grouped by kind, ' +
            'each with its own beacon sound. Q opens the map, Tab cycles beacons, H hyperwarps to your nav target, ' +

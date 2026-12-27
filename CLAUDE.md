@@ -495,16 +495,18 @@ Sound menu as of SPEC 3.45, not on a direct key any more.
 
 ## Where we are (2026-12-26)
 
-Phases 1, 2 and 3E are built; Phase 3's quadrant-2 track is started (3.84 dust
-traces, 3.18 loot, 3.14 cargo limit) and **stopped before 3.22**, the cube
-rework, which wants an attended session. Next, in SPEC.md order: 3.22 → 3.11
-(ports, F4) → 3.19 (planets as ports) → 3.12 (price levers) → 3.20 (hauling) →
-3.20b (contracts) → 3.23b (planet grid, F7). Parked: 3.59b, 3.42, 3.47, and the
-Phase 3b tutorials (3.17, which Brian leans toward doing before Q1).
+Phases 1, 2 and 3E are built. **Round 70 built the test harness and 3.22**
+(the gate and quadrant 2: `QUADRANTS` data, edge gates, a 12 s hydrogen-fare
+transit, Q2 with its own fields/ports, tug home through the gate). Phase 3's
+quadrant-2 track continues in SPEC.md order: 3.11 (ports, F4) → 3.12 (price
+levers) → 3.19 (planets as ports) → 3.20 (hauling) → 3.20b (contracts) →
+3.23b (planet grid + F7). Parked: 3.59b, 3.42, 3.47, and the Phase 3b
+tutorials (3.17, which Brian leans toward doing before Q1). The 26-cell cube
+beyond Q1/Q2 (A.13) stays specced.
 
 **Brian has not flown anything since Round 39.** Every round from 40 to 70 is
-machine-tested only; the harness (Round 70) now backs that up with 60+
-regression tests, but sound, pacing, and every number are unheard.
+machine-tested only; the harness (81 tests) backs that up, but sound, pacing,
+and every number are unheard.
 
 Design direction already decided (SPEC.md Part A/C): the 3×3×3 cube — 26 shell
 cells are quadrants (8 controllable corners, 12 open edge midpoints, 6 face
@@ -513,4 +515,5 @@ military corner); four doctrines (military/industry/economy/science); trade
 goods; the planet grid and F7 holdings; manhattan-distance jumps at one
 hydrogen per cell.
 
-Round history, Round 10–69, is in `docs/CLAUDE_ARCHIVE.md`.
+Round history, Round 10–69, is in `docs/CLAUDE_ARCHIVE.md`; Round 70 is at
+the end of SPEC.md.

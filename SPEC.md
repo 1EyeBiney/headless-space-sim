@@ -10589,3 +10589,93 @@ fitted module; (10) the doctrine perk numbers. Nothing open from
 ideas_hold. Brian is going unattended for the night; Sonnet builds
 3.84 → 3.18 → 3.14, stopping before 3.22 (the cube rework) for a fresh
 session's full attention.
+
+---
+
+## Round 70 (Sonnet, 2026-12-26) — test harness, CLAUDE.md trim, 3.22 DONE
+
+Brian had a week of extra budget and asked for work that needs little
+play-testing; recommended order approved ("use your recommendations and
+proceed").
+
+**Test harness DONE.** `node tests/run.js [filter]` — zero dependencies,
+about 3 minutes, 81 tests as of this round (see `tests/README.md`). It
+serves the repo, drives its own muted headless Chrome over the DevTools
+protocol, stubs `requestAnimationFrame` so the sim only moves on
+`__sim.step()`, gives every test a fresh page and an empty profile, and
+fails any test on a page error or `console.error`. It never touches
+Brian's browser, profile or speakers and stops only the browser it
+started. Suites: smoke, assets (manifest paths, music tracks, every cue
+plays), sweep (every Encounters item, hammered with every key, speech
+checked for `undefined`/`NaN`), cargo/loot/dust, encounters (real
+Space-key fire, shadow burn legs, capital hatch timeline), profile
+migrations, systems (shield/decoy/repair/tug/favor), quadrants.
+- **Bugs the harness found:** Y (3.51's totals) was "No item starts with
+  Y" in the mission menu and the Encounters list — fixed.
+- **Re-verified live (the claims Round 69 flagged as code-review only):**
+  3.82 shadow burn legs 10 / 8.5 / 7.23 / 6.14 → 3 s floor; blink works
+  in the shadow, "Blink is off here" on the course and minefield; 3.83
+  hatch 5 s, deploy 7 s, first shot at 12 s, a closed door takes no
+  damage, an open one does; 3.14 extractor refusing a full hold; 3.84
+  dust traces. All hold.
+- **Design observation, not a bug:** capital turrets 2 and 4 are
+  `weapon:'cannon'`, so only turrets 1 and 3 use 3.83's 40-damage big
+  laser. The 4 s refire gap runs from a shot's end to the next shot's
+  start (≈10 s start to start for a laser turret). Brian to decide if
+  every turret should be a laser.
+- New permanent test hooks: `poke({makeCore})`, `poke({addDust})`.
+  Spoken numbers, sound and feel remain unheard.
+
+**CLAUDE.md** 316 KB → 34 KB. Standing rules, systems map and gotchas
+stay; the round narrative moved verbatim to `docs/CLAUDE_ARCHIVE.md`
+(checked: no original line lost).
+
+**3.22 DONE — the gate and quadrant 2** (machine-tested only; every
+name, number and the transit's sound are placeholders for Brian).
+- **Quadrants are data.** `QUADRANTS = { home, q2 }` replaces the
+  hard-wired `QUADRANT` array; `quadrantDef/quadrantRows/rowPos/
+  quadrantLabel` read the current `profile.quadrantId`. Each def has a
+  number, kind, coordinates, start station, `fieldBudgetMul`,
+  `fieldTypeWeights`, optional `arrivalGate`, and rows. Gates carry
+  `edge` (`+x/-x/+y/-y/-z`, positioned on the outer ring by
+  `EDGE_DIRS`; above/below are elevated) and `gate: {dest, arrive,
+  rule}` or `gate: {sealed: true}`. `ensureQuadrant(id)` generalizes
+  `ensureQuadrantHome` (kept as a thin alias). Fields store `maxBudget`.
+- **Q1** (home): its right-hand `Jump Gate` (+x, 14000) leads to Q2;
+  `Gate Below`, `Gate Left`, `Gate Above` exist and are sealed —
+  C reads "<name> control: transit lane uncharted."
+- **Q2** ("Q2, open, 1 right, 1 behind"): star, Station Quay, Station
+  Mercer, Planet C, Planet D, an anomaly `The Vortex` ("Readings off the
+  scale. Nothing to do here yet."), fields at ×1.5 budget and
+  iron-weighted types, `Gate Left` back to Q1 (rule `open`: never
+  locked, same fare), and three sealed gates. All names placeholders.
+- **Gate rules** are keyed by rule id (`known+hydrogen`, `open`).
+- **Transit:** C at an unlocked gate within 600 offers "transit to Q2,
+  open, 1 right, 1 behind, fare 30 hydrogen, you carry N. Enter
+  confirms, any other key cancels." Enter pays 30 hydrogen
+  (`gateFareHydrogen`) and starts a 12 s transit (`gateTransitS`) on the
+  warp's machinery (so Escape opens the menu over it and the transit
+  keeps flying); at 6 s (`gateTransitSwapS`), under the engaged loop, the
+  quadrant swaps and the ship lands `warpDropout` (600) out from the
+  matching far gate, facing away from it; both sides save. A refusal for
+  too little hydrogen names the fare and what you carry.
+- **Identity:** Q (map header) and I say "Q2, open, 1 right, 1 behind."
+  The map groups gates ("Gates") and anomalies ("Anomaly", letter N).
+  `state()` gained `quadrantId`, `gates`, and a richer `gate`.
+- **Resuming:** the Sector menu item enters the quadrant the pilot is in
+  (Q2 starts at its arrival gate, not at Meridian). The fixed delivery run
+  and the timed contract's zone-clear always belong to Q1.
+- **Tug:** a death in Q2 with no trusting station there tows to Meridian
+  through the gate at `tugHomeFactor` (2×) — `tugArrives` swaps the
+  quadrant; the tug pays the fare.
+- Help (F1) and README updated. 17 tests in `tests/suites/60_quadrants.js`
+  cover the four doors on their axes, sealed text, locked/unlock/offer/
+  cancel, fare and refusal, 12 s timing and the swap, 600 out and facing
+  the star, persistence and reload, Q2's richer fields, the way home,
+  Q2's separate favor, the Vortex, the tug, menu resume, the delivery
+  run, the map/I identity, key hammer in Q2, Escape mid-transit.
+- **Left for later (unchanged):** the other three Q1 doors and Q2's
+  other three; the real transit recording; the Vortex's behavior; Q2's
+  planets as ports (3.19) and its prices (3.11/3.12).
+
+Next in order: 3.11 (ports, F4) → 3.12 → 3.19 → 3.20 → 3.20b → 3.23b.
